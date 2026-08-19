@@ -176,6 +176,18 @@ def format_duration(seconds: float) -> str:
     return f"{secs}s"
 
 
+def format_elapsed_duration(seconds: float) -> str:
+    """Render measured wall time while retaining seconds for long runs."""
+    total = max(0, round(seconds))
+    hours, remainder = divmod(total, 3600)
+    minutes, secs = divmod(remainder, 60)
+    if hours:
+        return f"{hours}h {minutes}m {secs}s"
+    if minutes:
+        return f"{minutes}m {secs}s"
+    return f"{secs}s"
+
+
 def build_time_estimate_lines(
     config: MeetingNotesConfig,
     stages: list[str],

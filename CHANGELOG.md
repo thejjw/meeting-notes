@@ -40,6 +40,8 @@ All notable changes to meeting-notes will be documented in this file.
   derived from this machine's own timing history (`transcribe`/`diarize` stage
   durations recorded per completed job, matched by backend/device/model). Shows
   "no timing history yet" until a matching job has completed once.
+- `process` now prints total elapsed wall time and, when the recording duration is
+  available, the end-to-end real-time processing speed on completion.
 
 ### Changed
 - Lemonade Whisper acceleration now supports explicit Vulkan or NPU selection,

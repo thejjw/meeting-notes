@@ -29,6 +29,7 @@ from meeting_notes.pipeline import (
     _apply_speaker_overrides,
     _asr_remediation,
     _print_dry_run,
+    _print_pipeline_timing,
     _resolve_whisper_threads,
     _run_diarize,
     _run_merge,
@@ -345,6 +346,26 @@ def test_dry_run_reports_unbounded_speaker_policy(tmp_path: Path) -> None:
 
     rendered = "\n".join(str(call.args[0]) for call in console.print.call_args_list if call.args)
     assert "Speaker policy: automatic (min=2, max=unbounded)" in rendered
+
+
+def test_pipeline_timing_reports_elapsed_audio_and_speed() -> None:
+    manifest = {"source": {"duration_seconds": 3130.0}}
+
+    with patch("meeting_notes.pipeline.console") as console:
+        _print_pipeline_timing("complete", 872.0, manifest)
+
+    rendered = "\n".join(str(call.args[0]) for call in console.print.call_args_list if call.args)
+    assert "Elapsed: 14m 32s" in rendered
+    assert "Audio: 52m 10s (3.6x real-time speed)" in rendered
+
+
+def test_pipeline_timing_omits_audio_when_duration_is_unavailable() -> None:
+    with patch("meeting_notes.pipeline.console") as console:
+        _print_pipeline_timing("failed", 12.0, {"source": {}})
+
+    rendered = "\n".join(str(call.args[0]) for call in console.print.call_args_list if call.args)
+    assert "Elapsed before failed: 12s" in rendered
+    assert "Audio:" not in rendered
 
 
 def test_merge_reconstructs_diarization_turns_and_assigns_speakers(

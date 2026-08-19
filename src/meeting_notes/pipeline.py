@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
@@ -47,7 +48,11 @@ from meeting_notes.publication import (
     write_run_report,
 )
 from meeting_notes.storage import project_cache_root
-from meeting_notes.timing import build_time_estimate_lines
+from meeting_notes.timing import (
+    build_time_estimate_lines,
+    format_duration,
+    format_elapsed_duration,
+)
 from meeting_notes.transcript.render import render_all_formats
 
 log = structlog.get_logger()
@@ -259,6 +264,7 @@ def run_pipeline(
     max_speakers: int | None = None,
 ) -> None:
     """Process an audio/video file into meeting notes."""
+    pipeline_started = time.monotonic()
     config = _load_or_fail(config_path)
     config = _apply_speaker_overrides(
         config,
@@ -372,6 +378,9 @@ def run_pipeline(
                     config=config,
                     error=f"Stage '{stage}' was cancelled.",
                 )
+                _print_pipeline_timing(
+                    "cancelled", time.monotonic() - pipeline_started, manifest
+                )
                 raise typer.Exit(130) from exc
             except Exception as e:
                 update_stage_status(manifest, stage, "failed", error=str(e))
@@ -388,6 +397,7 @@ def run_pipeline(
                         error=e,
                     )
                 console.print(f"\n[red]Stage '{stage}' failed:[/red] {e}")
+                _print_pipeline_timing("failed", time.monotonic() - pipeline_started, manifest)
                 raise typer.Exit(1) from e
             progress.update(task, completed=True, description=f"[{i + 1}/{total}] {stage} done")
 
@@ -402,11 +412,28 @@ def run_pipeline(
             manifest=manifest,
             config=config,
         )
-    console.print(f"\n[green]Pipeline complete.[/green] Job: {job_dir}")
+    console.print("\n[green]Pipeline complete.[/green]")
+    _print_pipeline_timing("complete", time.monotonic() - pipeline_started, manifest)
+    console.print(f"  Job: {job_dir}")
     template = job_dir.resolve() / "speakers.yaml"
     if template.exists():
         console.print(f"Speaker template: {template}")
         console.print(f'Next: uv run meeting-notes speakers apply "{job_dir.resolve()}"')
+
+
+def _print_pipeline_timing(status: str, elapsed_seconds: float, manifest: dict) -> None:
+    """Print measured timing for a completed, failed, or cancelled pipeline run."""
+    label = "Elapsed" if status == "complete" else f"Elapsed before {status}"
+    console.print(f"  {label}: {format_elapsed_duration(elapsed_seconds)}")
+
+    audio_seconds = manifest.get("source", {}).get("duration_seconds")
+    if not isinstance(audio_seconds, (int, float)) or audio_seconds <= 0 or elapsed_seconds <= 0:
+        return
+
+    speed = audio_seconds / elapsed_seconds
+    console.print(
+        f"  Audio: {format_duration(audio_seconds)} ({speed:.1f}x real-time speed)"
+    )
 
 
 def _print_dry_run(

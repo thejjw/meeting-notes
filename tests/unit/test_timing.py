@@ -12,6 +12,7 @@ from meeting_notes.timing import (
     collect_real_time_factors,
     estimate_stage_seconds,
     format_duration,
+    format_elapsed_duration,
     most_recent_real_time_factor,
 )
 
@@ -148,6 +149,14 @@ class TestFormatDuration:
 
     def test_zero(self) -> None:
         assert format_duration(0) == "0s"
+
+
+class TestFormatElapsedDuration:
+    def test_retains_seconds_for_long_runs(self) -> None:
+        assert format_elapsed_duration(3661) == "1h 1m 1s"
+
+    def test_rounds_to_nearest_second(self) -> None:
+        assert format_elapsed_duration(125.4) == "2m 5s"
 
 
 class TestBuildTimeEstimateLines:

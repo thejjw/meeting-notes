@@ -72,7 +72,10 @@ uv run meeting-notes process "$recording"
 At completion, the command prints a line like:
 
 ```text
-Pipeline complete. Job: data\meetings\2026-07-28--807b1c9b1dac39f9
+Pipeline complete.
+  Elapsed: 14m 32s
+  Audio: 52m 10s (3.6x real-time speed)
+  Job: data\meetings\2026-07-28--807b1c9b1dac39f9
 ```
 
 Copy the exact printed path into `$job`, resolving it from the directory where
