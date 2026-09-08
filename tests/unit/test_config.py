@@ -203,6 +203,48 @@ class TestProfiles:
             assert data["asr"]["model"] == "large-v3"
             assert data["asr"]["backend_options"]["whisper_cpp"]["flash_attention"] is False
 
+    def test_wizard_cuda_selection_disables_flash_attention(self, tmp_path: Path) -> None:
+        from meeting_notes.configure import _run_interactive_wizard
+        from meeting_notes.resources import GPUDetection, SystemDiagnostics
+
+        config_path = tmp_path / "config.yaml"
+        diag = SystemDiagnostics()
+        diag.gpu = GPUDetection(
+            available=True,
+            backend="cuda",
+            device_name="RTX 5060 Ti",
+            vram_gb=16.0,
+            cuda_available=True,
+        )
+
+        with (
+            patch("meeting_notes.configure.detect_system", return_value=diag),
+            patch(
+                "typer.prompt",
+                side_effect=[
+                    4,  # Backend: NVIDIA CUDA
+                    1,  # Model: large-v3-turbo
+                    "ko",  # Language
+                    2,  # Summarization: disabled
+                    "1",  # Naming: managed_copy
+                ],
+            ),
+            patch(
+                "typer.confirm",
+                side_effect=[
+                    False,  # Diarization: disabled
+                    True,  # Save this configuration: yes
+                    False,  # Provision runtime: no
+                    False,  # Download model: no
+                ],
+            ),
+        ):
+            _run_interactive_wizard(str(config_path))
+
+        saved = load_config(str(config_path))
+        assert saved.runtime.device == "cuda"
+        assert saved.asr.backend_options.whisper_cpp.flash_attention is False
+
 
 class TestTranscriptionWizard:
     def test_recommends_turbo_when_memory_is_available(self) -> None:
