@@ -1753,6 +1753,12 @@ def run_runtime_install(
             config.runtime.whisper_cpp_path = str(executable.resolve())
             save_config(config, target)
         console.print(f"[green]Verified {device} runtime installed: {executable.resolve()}[/green]")
+    except (ConfigNotFoundError, ConfigValidationError) as error:
+        console.print(
+            "[red]Runtime installation requires an active configuration so "
+            "project.cache_dir is unambiguous. Run 'meeting-notes configure' first.[/red]"
+        )
+        raise typer.Exit(1) from error
     except (RuntimeInstallError, OSError) as exc:
         console.print(f"[red]Runtime installation failed: {exc}[/red]")
         raise typer.Exit(1) from exc
