@@ -58,7 +58,7 @@ class WhisperCppBackendOptions(BaseModel):
     model_variant: str = "fp16"
     hip_arch: str | None = None
     gpu_device: str | None = None
-    flash_attention: bool = True
+    flash_attention: bool = False
     extra_args: list[str] = Field(default_factory=list)
 
 

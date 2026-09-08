@@ -249,6 +249,8 @@ class WhisperCppBackend(ASRBackend):
 
         if flash_attention:
             args.append("--flash-attn")
+        else:
+            args.append("--no-flash-attn")
 
         # Device-specific flags
         if device == "cpu":

@@ -248,6 +248,7 @@ def test_whisper_cpu_is_strictly_no_gpu(tmp_path: Path) -> None:
         gpu_device=None,
     )
     assert "--no-gpu" in args
+    assert "--no-flash-attn" in args
     assert "--device" not in args
     assert args[-1] == "--print-progress"
 
@@ -269,6 +270,7 @@ def test_whisper_vulkan_selects_configured_gpu(tmp_path: Path) -> None:
     )
     index = args.index("--device")
     assert args[index + 1] == "2"
+    assert "--flash-attn" in args
     assert "--no-gpu" not in args
 
 
