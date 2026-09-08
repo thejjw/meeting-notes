@@ -18,6 +18,7 @@ from typing import Any, cast
 
 from meeting_notes.artifacts import (
     CPU_ARCHIVES,
+    CUDA_ARCHIVES,
     WHISPER_CPP_REPOSITORY,
     WHISPER_CPP_REVISION,
     WHISPER_CPP_VERSION,
@@ -88,6 +89,35 @@ def select_cpu_asset(
         architecture=arch,
     )
 
+
+def select_cuda_asset(
+    version: str = WHISPER_CPP_VERSION,
+    system: str | None = None,
+    machine: str | None = None,
+) -> RuntimeAsset:
+    """Select the verified upstream CUDA release archive."""
+    os_name = normalize_platform(system)
+    arch = normalize_architecture(machine)
+    metadata = CUDA_ARCHIVES.get((os_name, arch))
+    if version != WHISPER_CPP_VERSION:
+        raise RuntimeInstallError(
+            f"No verified CUDA archive metadata for {version}. "
+            f"This build supports {WHISPER_CPP_VERSION}; update the artifact catalog first."
+        )
+    if metadata is None:
+        raise RuntimeInstallError(
+            f"No upstream prebuilt CUDA archive for {os_name}/{arch}. "
+            "Prebuilt CUDA binaries are supported on Windows x86_64; "
+            "use Vulkan or a source build for other environments."
+        )
+    filename, digest = metadata
+    return RuntimeAsset(
+        filename=filename,
+        url=f"https://github.com/ggml-org/whisper.cpp/releases/download/{version}/{filename}",
+        sha256=digest,
+        platform=os_name,
+        architecture=arch,
+    )
 
 def sha256_file(path: Path, chunk_size: int = 1024 * 1024) -> str:
     digest = hashlib.sha256()
@@ -187,6 +217,30 @@ def validate_executable(executable: Path) -> None:
         )
 
 
+def validate_cuda_executable(executable: Path) -> None:
+    """Confirm the installed binary starts, exposes its CLI, and initializes CUDA."""
+    try:
+        result = subprocess.run(
+            [str(executable), "--help"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeInstallError(f"Installed CUDA executable is not runnable: {exc}") from exc
+    if result.returncode:
+        detail = (result.stderr or result.stdout).strip()[-500:]
+        raise RuntimeInstallError(
+            f"Installed CUDA executable failed validation (exit {result.returncode}): {detail}"
+        )
+    combined = f"{result.stdout}\n{result.stderr}"
+    if "loaded CUDA backend" not in combined:
+        raise RuntimeInstallError(
+            "Installed executable did not load the CUDA backend. "
+            "Ensure a supported NVIDIA GPU and display driver (compatible with CUDA 12.4+) are available."
+        )
+
 def _atomic_install(staging: Path, destination: Path) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
     old = destination.with_name(destination.name + ".old")
@@ -257,6 +311,40 @@ def install_cpu(version: str = WHISPER_CPP_VERSION, *, cache_dir: Path) -> Path:
         _atomic_install(staging, destination)
     return destination / relative
 
+
+def install_cuda(version: str = WHISPER_CPP_VERSION, *, cache_dir: Path) -> Path:
+    """Install the verified upstream CUDA (cuBLAS) release archive."""
+    asset = select_cuda_asset(version)
+    destination = runtime_dir(version, "cuda", cache_dir=cache_dir)
+    existing = load_manifest(destination)
+    if existing and Path(str(existing["executable_path"])).is_file():
+        executable = Path(str(existing["executable_path"]))
+        validate_cuda_executable(executable)
+        return executable
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="cuda-runtime-", dir=destination.parent) as temp:
+        temp_path = Path(temp)
+        archive = temp_path / asset.filename
+        download_file(asset.url, archive)
+        try:
+            verify_checksum(archive, asset.sha256)
+        except Exception:
+            archive.unlink(missing_ok=True)
+            raise
+        staging = temp_path / "install"
+        safe_extract(archive, staging)
+        executable = _find_executable(staging)
+        validate_cuda_executable(executable)
+        relative = executable.relative_to(staging)
+        manifest = _manifest(
+            version=version,
+            backend="cuda",
+            executable=destination / relative,
+            checksum=asset.sha256,
+        )
+        (staging / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+        _atomic_install(staging, destination)
+    return destination / relative
 
 def vulkan_prerequisites() -> list[str]:
     missing = [name for name in ("git", "cmake") if shutil.which(name) is None]
