@@ -382,6 +382,12 @@ def _run_interactive_wizard(config_path: str | None = None) -> None:
                 "model_id": "Whisper-Large-v3-Turbo",
             }
         }
+    elif selected_backend["runtime_device"] == "cuda":
+        asr_config["backend_options"] = {
+            "whisper_cpp": {
+                "flash_attention": False,
+            }
+        }
     config = MeetingNotesConfig(
         setup=SetupConfig(
             completed=True,

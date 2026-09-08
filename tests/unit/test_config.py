@@ -194,6 +194,15 @@ class TestProfiles:
             assert data["runtime"]["device"] == "vulkan"
             assert data["asr"]["model"] == "large-v3"
 
+    def test_nvidia_cuda_profile(self, tmp_path: Path) -> None:
+        profiles_dir = Path(__file__).parent.parent.parent / "config" / "profiles"
+        profile_path = profiles_dir / "nvidia-cuda.yaml"
+        if profile_path.exists():
+            data = yaml.safe_load(profile_path.read_text(encoding="utf-8"))
+            assert data["runtime"]["device"] == "cuda"
+            assert data["asr"]["model"] == "large-v3"
+            assert data["asr"]["backend_options"]["whisper_cpp"]["flash_attention"] is False
+
 
 class TestTranscriptionWizard:
     def test_recommends_turbo_when_memory_is_available(self) -> None:

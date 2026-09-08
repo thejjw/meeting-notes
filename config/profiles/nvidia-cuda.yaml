@@ -9,3 +9,4 @@ asr:
   backend_options:
     whisper_cpp:
       model_variant: fp16
+      flash_attention: false
