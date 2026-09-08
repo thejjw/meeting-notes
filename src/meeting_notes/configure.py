@@ -586,7 +586,7 @@ def _build_backend_options(diag: SystemDiagnostics) -> list[dict]:
     options.append(
         {
             "name": "NVIDIA CUDA",
-            "backend": "whisper.cpp CUDA or faster-whisper",
+            "backend": "whisper.cpp CUDA (managed cuBLAS)",
             "model": "large-v3",
             "memory": f"~{diag.gpu.vram_gb:.1f} GB VRAM detected"
             if diag.gpu.cuda_available
@@ -1381,18 +1381,19 @@ def _target_config_path(config_path: str | None) -> Path:
 
 
 def _provision_runtime(config: MeetingNotesConfig, version: str = "v1.9.1") -> Path:
-    from meeting_notes.runtime import install_cpu, install_vulkan
+    from meeting_notes.runtime import install_cpu, install_cuda, install_vulkan
 
-    if config.runtime.device not in {"cpu", "vulkan"}:
+    if config.runtime.device not in {"cpu", "vulkan", "cuda"}:
         raise RuntimeError(
-            f"Managed whisper.cpp supports cpu or vulkan, not '{config.runtime.device}'."
+            f"Managed whisper.cpp supports cpu, vulkan, or cuda, not '{config.runtime.device}'."
         )
     cache_dir = project_cache_root(config)
-    executable = (
-        install_vulkan(version, cache_dir=cache_dir)
-        if config.runtime.device == "vulkan"
-        else install_cpu(version, cache_dir=cache_dir)
-    )
+    if config.runtime.device == "vulkan":
+        executable = install_vulkan(version, cache_dir=cache_dir)
+    elif config.runtime.device == "cuda":
+        executable = install_cuda(version, cache_dir=cache_dir)
+    else:
+        executable = install_cpu(version, cache_dir=cache_dir)
     config.runtime.whisper_cpp_path = str(executable.resolve())
     return executable
 
@@ -1731,19 +1732,20 @@ def run_runtime_install(
 ) -> None:
     """Install a managed runtime and update config after success."""
     del yes  # Reserved for symmetry and future source-build confirmations.
-    if device not in {"cpu", "vulkan"}:
-        console.print("[red]--device must be cpu or vulkan.[/red]")
+    if device not in {"cpu", "vulkan", "cuda"}:
+        console.print("[red]--device must be cpu, vulkan, or cuda.[/red]")
         raise typer.Exit(2)
-    from meeting_notes.runtime import RuntimeInstallError, install_cpu, install_vulkan
+    from meeting_notes.runtime import RuntimeInstallError, install_cpu, install_cuda, install_vulkan
 
     try:
         config = load_config(config_path)
         cache_dir = project_cache_root(config)
-        executable = (
-            install_vulkan(version, cache_dir=cache_dir)
-            if device == "vulkan"
-            else install_cpu(version, cache_dir=cache_dir)
-        )
+        if device == "vulkan":
+            executable = install_vulkan(version, cache_dir=cache_dir)
+        elif device == "cuda":
+            executable = install_cuda(version, cache_dir=cache_dir)
+        else:
+            executable = install_cpu(version, cache_dir=cache_dir)
         if config_path is not None:
             target = _target_config_path(config_path)
             config.runtime.device = device

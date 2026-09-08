@@ -243,12 +243,12 @@ def runtime_status(
 
 @runtime_app.command("install")
 def runtime_install(
-    device: Annotated[str, typer.Option("--device", help="cpu or vulkan")] = "cpu",
+    device: Annotated[str, typer.Option("--device", help="cpu, vulkan, or cuda")] = "cpu",
     version: Annotated[str, typer.Option("--version")] = "v1.9.1",
     config_path: Annotated[str | None, typer.Option("--config")] = None,
     yes: Annotated[bool, typer.Option("--yes", "-y")] = False,
 ) -> None:
-    """Install a verified CPU runtime or build a Vulkan runtime."""
+    """Install a verified CPU or CUDA runtime, or build a Vulkan runtime."""
     from meeting_notes.configure import run_runtime_install
 
     run_runtime_install(device=device, version=version, config_path=config_path, yes=yes)
