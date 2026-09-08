@@ -90,7 +90,10 @@ def test_validate_cuda_executable_success(tmp_path: Path) -> None:
             {
                 "returncode": 0,
                 "stdout": "usage: whisper-cli.exe\n",
-                "stderr": "load_backend: loaded CUDA backend from ggml-cuda.dll\n",
+                "stderr": (
+                    "ggml_cuda_init: found 1 CUDA devices\n"
+                    "load_backend: loaded CUDA backend from ggml-cuda.dll\n"
+                ),
             },
         ),
     ):
@@ -113,7 +116,30 @@ def test_validate_cuda_executable_rejects_missing_backend(tmp_path: Path) -> Non
                 },
             ),
         ),
-        pytest.raises(RuntimeInstallError, match="did not load the CUDA backend"),
+        pytest.raises(RuntimeInstallError, match="did not detect an active CUDA device"),
+    ):
+        validate_cuda_executable(exe)
+
+def test_validate_cuda_executable_rejects_zero_cuda_devices(tmp_path: Path) -> None:
+    exe = tmp_path / "whisper-cli.exe"
+    exe.write_text("binary", encoding="utf-8")
+    with (
+        patch(
+            "meeting_notes.runtime.subprocess.run",
+            return_value=type(
+                "Proc",
+                (),
+                {
+                    "returncode": 0,
+                    "stdout": "usage: whisper-cli.exe\n",
+                    "stderr": (
+                        "ggml_cuda_init: found 0 CUDA devices\n"
+                        "load_backend: loaded CUDA backend from ggml-cuda.dll\n"
+                    ),
+                },
+            ),
+        ),
+        pytest.raises(RuntimeInstallError, match="did not detect an active CUDA device"),
     ):
         validate_cuda_executable(exe)
 
@@ -147,6 +173,30 @@ def test_install_cuda_mocked(tmp_path: Path) -> None:
         reinstalled = install_cuda(cache_dir=cache_dir)
         assert reinstalled == installed
         assert mock_dl.call_count == 1
+
+def test_provision_runtime_dispatches_cuda(tmp_path: Path) -> None:
+    from meeting_notes.configure import _provision_runtime
+
+    config = MeetingNotesConfig()
+    config.runtime.device = "cuda"
+    fake_exe = tmp_path / "whisper-cli.exe"
+    fake_exe.write_text("binary", encoding="utf-8")
+
+    with patch("meeting_notes.runtime.install_cuda", return_value=fake_exe) as mock_install:
+        result = _provision_runtime(config)
+        assert result == fake_exe
+        assert config.runtime.whisper_cpp_path == str(fake_exe.resolve())
+        mock_install.assert_called_once()
+
+
+def test_provision_runtime_rejects_unsupported_device() -> None:
+    from meeting_notes.configure import _provision_runtime
+
+    config = MeetingNotesConfig()
+    config.runtime.device = "unknown-device"
+
+    with pytest.raises(RuntimeError, match=r"Managed whisper\.cpp supports cpu, vulkan, or cuda"):
+        _provision_runtime(config)
 
 def test_checksum_verification(tmp_path: Path) -> None:
     artifact = tmp_path / "asset"

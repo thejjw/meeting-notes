@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import tarfile
@@ -235,9 +236,11 @@ def validate_cuda_executable(executable: Path) -> None:
             f"Installed CUDA executable failed validation (exit {result.returncode}): {detail}"
         )
     combined = f"{result.stdout}\n{result.stderr}"
-    if "loaded CUDA backend" not in combined:
+    if "loaded CUDA backend" not in combined or not re.search(
+        r"found\s+[1-9]\d*\s+CUDA devices", combined
+    ):
         raise RuntimeInstallError(
-            "Installed executable did not load the CUDA backend. "
+            "Installed executable did not detect an active CUDA device. "
             "Ensure a supported NVIDIA GPU and display driver "
             "(compatible with CUDA 12.4+) are available."
         )
