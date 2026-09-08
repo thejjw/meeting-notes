@@ -25,6 +25,13 @@ CPU_ARCHIVES: dict[tuple[str, str], tuple[str, str]] = {
     ),
 }
 
+CUDA_ARCHIVES: dict[tuple[str, str], tuple[str, str]] = {
+    ("windows", "x86_64"): (
+        "whisper-cublas-12.4.0-bin-x64.zip",
+        "106a2030eff8998e4ef320fe72e263a78449e9040386ee27c41ea80b001b601b",
+    ),
+}
+
 # SHA-256 values are the official LFS/Xet object digests published by
 # https://huggingface.co/ggerganov/whisper.cpp.
 MODEL_ARTIFACTS: dict[str, dict[str, object]] = {
