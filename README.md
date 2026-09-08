@@ -256,7 +256,7 @@ original recording. Without that flag, the input directory is not modified.
 |---------|-------------|
 | `meeting-notes config [show/status/edit/reset]` | Display, inspect, edit, or reset application configuration |
 | `meeting-notes models [list/status/info/download/verify]` | List, check, download, or verify Whisper model integrity |
-| `meeting-notes runtime [status/install]` | Check runtime status or install whisper.cpp CPU/Vulkan binaries |
+| `meeting-notes runtime [status/install]` | Check runtime status or install whisper.cpp CPU/Vulkan/CUDA binaries |
 | `meeting-notes cache [status/migrate]` | Inspect project storage or transactionally migrate legacy Whisper assets |
 | `meeting-notes asr setup/status` | Provision or inspect GPU Qwen3-ASR plus project-local alignment |
 | `meeting-notes diarization setup` | Provision Community-1 from Hugging Face or a portable backup, with optional ROCm acceleration |
@@ -495,7 +495,7 @@ generally improves as model size increases:
 
 | Backend | Install | Notes |
 |---------|---------|-------|
-| `whisper_cpp` | Managed CPU binary or Vulkan source build | **Default** |
+| `whisper_cpp` | Managed CPU/CUDA binary or Vulkan source build | **Default** |
 | `lemonade` | Running AMD Lemonade Server | Opt-in Vulkan or NPU acceleration |
 | `qwen3_asr_lemonade` | Lemonade Vulkan plus managed ROCm aligner | Experimental AMD GPU, opt-in |
 | `openai_whisper` | `uv pip install openai-whisper` | Python/PyTorch, opt-in |

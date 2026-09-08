@@ -38,6 +38,7 @@ not diarization: pyannote remains responsible for determining who spoke when.
 |---|---|---|---|
 | `whisper_cpp` / `cpu` | Local whisper.cpp | Portable, slow baseline and default | Managed CPU runtime and local GGML model |
 | `whisper_cpp` / `vulkan` | Local whisper.cpp Vulkan | Advanced local GPU route | Project-built Vulkan runtime and local model |
+| `whisper_cpp` / `cuda` | Local whisper.cpp cuBLAS | Recommended accelerated Whisper route on NVIDIA systems | Managed cuBLAS runtime (Windows x86_64) and local GGML model |
 | `lemonade` / `npu` | Lemonade whisper.cpp NPU | AMD acceleration while leaving the GPU free | Running Lemonade Server and `whispercpp:npu` |
 | `lemonade` / `vulkan` | Lemonade whisper.cpp Vulkan | Recommended accelerated Whisper route on the tested AMD system | Running Lemonade Server and `whispercpp:vulkan` |
 | `qwen3_asr_lemonade` / `rocm` | Qwen3-ASR generation through Lemonade Vulkan, followed by a Python ROCm forced aligner | Alternative multilingual ASR behavior with timestamps | Lemonade Vulkan, AMD HIP, and the project-local ROCm alignment profile |
