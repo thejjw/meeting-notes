@@ -38,8 +38,11 @@ from meeting_notes.resources import _detect_vulkan
 from meeting_notes.runtime import (
     RuntimeInstallError,
     build_commands,
+    install_cuda,
     safe_extract,
     select_cpu_asset,
+    select_cuda_asset,
+    validate_cuda_executable,
     verify_checksum,
 )
 
@@ -57,6 +60,93 @@ def test_select_linux_arm64_asset() -> None:
     asset = select_cpu_asset(system="Linux", machine="aarch64")
     assert asset.filename == "whisper-bin-ubuntu-arm64.tar.gz"
 
+
+def test_select_cuda_asset_windows_x64() -> None:
+    asset = select_cuda_asset(system="Windows", machine="AMD64")
+    assert asset.filename == "whisper-cublas-12.4.0-bin-x64.zip"
+    assert asset.sha256 == "106a2030eff8998e4ef320fe72e263a78449e9040386ee27c41ea80b001b601b"
+    assert asset.platform == "windows"
+    assert asset.architecture == "x86_64"
+
+
+def test_select_cuda_asset_unsupported_platform() -> None:
+    with pytest.raises(RuntimeInstallError, match="No upstream prebuilt CUDA archive"):
+        select_cuda_asset(system="Linux", machine="x86_64")
+
+
+def test_select_cuda_asset_unsupported_version() -> None:
+    with pytest.raises(RuntimeInstallError, match="No verified CUDA archive metadata"):
+        select_cuda_asset(version="v99.9.9", system="Windows", machine="AMD64")
+
+
+def test_validate_cuda_executable_success(tmp_path: Path) -> None:
+    exe = tmp_path / "whisper-cli.exe"
+    exe.write_text("binary", encoding="utf-8")
+    with patch(
+        "meeting_notes.runtime.subprocess.run",
+        return_value=type(
+            "Proc",
+            (),
+            {
+                "returncode": 0,
+                "stdout": "usage: whisper-cli.exe\n",
+                "stderr": "load_backend: loaded CUDA backend from ggml-cuda.dll\n",
+            },
+        ),
+    ):
+        validate_cuda_executable(exe)
+
+
+def test_validate_cuda_executable_rejects_missing_backend(tmp_path: Path) -> None:
+    exe = tmp_path / "whisper-cli.exe"
+    exe.write_text("binary", encoding="utf-8")
+    with (
+        patch(
+            "meeting_notes.runtime.subprocess.run",
+            return_value=type(
+                "Proc",
+                (),
+                {
+                    "returncode": 0,
+                    "stdout": "usage: whisper-cli.exe\n",
+                    "stderr": "load_backend: loaded CPU backend\n",
+                },
+            ),
+        ),
+        pytest.raises(RuntimeInstallError, match="did not load the CUDA backend"),
+    ):
+        validate_cuda_executable(exe)
+
+
+def test_install_cuda_mocked(tmp_path: Path) -> None:
+    cache_dir = tmp_path / "cache"
+
+    def fake_download(_url: str, dest: Path) -> None:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(dest, "w") as z:
+            z.writestr("Release/whisper-cli.exe", "fake-cuda-binary")
+            z.writestr("Release/ggml-cuda.dll", "fake-cuda-dll")
+
+    with (
+        patch("meeting_notes.runtime.download_file", side_effect=fake_download) as mock_dl,
+        patch("meeting_notes.runtime.verify_checksum"),
+        patch("meeting_notes.runtime.validate_cuda_executable"),
+        patch("meeting_notes.runtime.normalize_platform", return_value="windows"),
+        patch("meeting_notes.runtime.normalize_architecture", return_value="x86_64"),
+    ):
+        installed = install_cuda(cache_dir=cache_dir)
+        assert installed.is_file()
+        assert installed.name == "whisper-cli.exe"
+        manifest_path = installed.parent.parent / "manifest.json"
+        assert manifest_path.is_file()
+        manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        assert manifest_data["backend"] == "cuda"
+        assert mock_dl.call_count == 1
+
+        # Second install should reuse cached manifest and not download again
+        reinstalled = install_cuda(cache_dir=cache_dir)
+        assert reinstalled == installed
+        assert mock_dl.call_count == 1
 
 def test_checksum_verification(tmp_path: Path) -> None:
     artifact = tmp_path / "asset"

@@ -238,7 +238,8 @@ def validate_cuda_executable(executable: Path) -> None:
     if "loaded CUDA backend" not in combined:
         raise RuntimeInstallError(
             "Installed executable did not load the CUDA backend. "
-            "Ensure a supported NVIDIA GPU and display driver (compatible with CUDA 12.4+) are available."
+            "Ensure a supported NVIDIA GPU and display driver "
+            "(compatible with CUDA 12.4+) are available."
         )
 
 def _atomic_install(staging: Path, destination: Path) -> None:
