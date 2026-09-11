@@ -61,6 +61,29 @@ class TestChunking:
         chunks = compute_chunks(10000.0, mode="none")
         assert len(chunks) == 1
 
+    def test_boundary_snaps_to_nearby_silence_midpoint(self) -> None:
+        chunks = compute_chunks(
+            5400.0,
+            mode="fixed",
+            max_chunk_minutes=20,
+            silence_midpoints=[1180.0],
+            snap_tolerance_seconds=30.0,
+        )
+        assert len(chunks) > 1
+        # First interior boundary (1200.0) snaps to the silence midpoint 1180.0.
+        assert chunks[0].source_end == 1180.0 + chunks[0].overlap_after
+
+    def test_boundary_ignores_distant_silence_midpoint(self) -> None:
+        chunks = compute_chunks(
+            5400.0,
+            mode="fixed",
+            max_chunk_minutes=20,
+            silence_midpoints=[100.0],
+            snap_tolerance_seconds=30.0,
+        )
+        assert len(chunks) > 1
+        assert chunks[0].source_end == 1200.0 + chunks[0].overlap_after
+
     def test_chunks_manifest_roundtrip(self, tmp_path: Path) -> None:
         chunks = [
             AudioChunk(chunk_id="chunk-0000", source_start=0, source_end=600),

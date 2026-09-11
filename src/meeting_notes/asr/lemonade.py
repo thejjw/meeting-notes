@@ -367,8 +367,6 @@ class LemonadeASRBackend(ASRBackend):
             raise ValueError("Lemonade transcription requires a normalized WAV file.")
         if task != "transcribe":
             raise ValueError("Lemonade ASR currently supports transcription only.")
-        if initial_prompt:
-            raise ValueError("Lemonade ASR does not currently support an initial prompt.")
         if extra_args:
             raise ValueError("Lemonade ASR does not accept arbitrary backend arguments.")
 
@@ -379,6 +377,8 @@ class LemonadeASRBackend(ASRBackend):
         }
         if language and language != "auto":
             fields["language"] = language
+        if initial_prompt:
+            fields["prompt"] = initial_prompt
         try:
             with audio_path.open("rb") as audio:
                 response = httpx.post(
@@ -407,9 +407,12 @@ class LemonadeASRBackend(ASRBackend):
                 "response_format=verbose_json is required."
             )
 
-        detected = str(payload.get("detected_language") or payload.get("language") or language)
         language_map = {"korean": "ko", "english": "en"}
-        normalized_language = language_map.get(detected.lower(), detected.lower())
+        if language and language.lower() != "auto":
+            normalized_language = language_map.get(language.lower(), language.lower())
+        else:
+            detected = str(payload.get("detected_language") or payload.get("language") or language)
+            normalized_language = language_map.get(detected.lower(), detected.lower())
         segments: list[ASRSegment] = []
         for index, raw in enumerate(raw_segments):
             if not isinstance(raw, dict):
@@ -455,9 +458,7 @@ class LemonadeASRBackend(ASRBackend):
                 "base_url": self.base_url,
                 "model_id": self.model_id,
                 "task": payload.get("task"),
-                "detected_language_probability": payload.get(
-                    "detected_language_probability"
-                ),
+                "detected_language_probability": payload.get("detected_language_probability"),
             },
         )
 

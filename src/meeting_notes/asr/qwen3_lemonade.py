@@ -88,8 +88,19 @@ def _audio_duration(path: Path) -> float:
 
 
 def _segments_from_words(
-    words: list[dict[str, Any]], language: str, *, backend: str = "qwen3_asr_lemonade"
+    words: list[dict[str, Any]],
+    language: str,
+    *,
+    backend: str = "qwen3_asr_lemonade",
+    max_duration: float | None = None,
 ) -> list[ASRSegment]:
+    """Group aligned words into segments; clamp to real audio length.
+
+    Repeated-token hallucinations make the forced aligner emit word
+    timestamps beyond the end of the audio. Words starting at or after
+    max_duration are dropped and segment ends are clamped so transcript
+    timestamps never exceed the recording.
+    """
     segments: list[ASRSegment] = []
     group: list[dict[str, Any]] = []
 
@@ -97,11 +108,14 @@ def _segments_from_words(
         if not group:
             return
         text = _PUNCTUATION.sub(r"\1", " ".join(str(item["text"]).strip() for item in group))
+        segment_end = float(group[-1]["end"])
+        if max_duration is not None:
+            segment_end = min(segment_end, max_duration)
         segments.append(
             ASRSegment(
                 id=f"seg-{len(segments):06d}",
                 start=float(group[0]["start"]),
-                end=float(group[-1]["end"]),
+                end=segment_end,
                 text=text.strip(),
                 language=language or None,
                 source={
@@ -117,6 +131,10 @@ def _segments_from_words(
     for word in words:
         start = float(word["start"])
         end = float(word["end"])
+        if max_duration is not None:
+            if start >= max_duration:
+                break
+            end = min(end, max_duration)
         if end < start or (previous_end is not None and start < previous_end - 0.05):
             raise RuntimeError("Qwen forced aligner returned non-monotonic timestamps.")
         if group and previous_end is not None and start - previous_end >= 0.8:
@@ -639,7 +657,12 @@ class Qwen3ASRLemonadeBackend(ASRBackend):
                 raise RuntimeError("Qwen forced aligner returned an invalid result.")
             words = output.get("words")
             word_items = words if isinstance(words, list) else []
-            segments = _segments_from_words(word_items, language_code, backend=self.name)
+            segments = _segments_from_words(
+                word_items,
+                language_code,
+                backend=self.name,
+                max_duration=_audio_duration(path),
+            )
             if transcript and not segments:
                 raise RuntimeError("Qwen forced aligner returned no timestamps for non-empty text.")
             usage = asr_payloads[index].get("usage")

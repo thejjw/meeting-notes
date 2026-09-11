@@ -53,6 +53,13 @@ audio:
   preserve_original: true
   normalize:
     enabled: true
+    # Channel handling before downmix. "downmix" (default) merges every
+    # channel — correct for table recorders and calls where all speakers
+    # appear on both channels. "left"/"right" isolate one channel of
+    # multichannel captures (e.g. 360 cameras). "auto_snr" isolates the
+    # dominant channel only when it is >=10 dB louder than the runner-up,
+    # otherwise it keeps the safe downmix.
+    channel_strategy: downmix
     highpass_hz: null
     lowpass_hz: null
     loudnorm:
@@ -71,6 +78,13 @@ audio:
 
 vad:
   enabled: true
+  # "backend_native": the ASR backend handles voice detection itself and the
+  #   pipeline does nothing (historical default).
+  # "silero": run Silero VAD in the pipeline. Requires onnxruntime
+  #   (`uv sync --extra vad`). Culls hallucinated segments outside detected
+  #   speech and snaps long-recording chunk boundaries to silence. When VAD
+  #   finds no speech at all, every ASR segment is dropped as hallucination.
+  # "none": same as backend_native.
   backend: backend_native
   model_path: null
   threshold: 0.50
@@ -78,6 +92,9 @@ vad:
   min_silence_ms: 500
   speech_pad_ms: 200
   max_speech_seconds: 900
+  # Fraction of an ASR segment that must overlap detected speech to survive
+  # the cull (silero only). 0 keeps everything.
+  cull_min_coverage: 0.5
 
 asr:
   model: large-v3-turbo

@@ -72,6 +72,33 @@ def test_aligned_words_become_readable_segments() -> None:
     assert segments[0].source["backend"] == "qwen3_asr_lemonade"
 
 
+def test_aligned_words_beyond_audio_duration_are_dropped() -> None:
+    """Aligner drift past the real audio length must not leak into output."""
+    segments = _segments_from_words(
+        [
+            {"text": "real", "start": 0.1, "end": 0.5},
+            {"text": "speech", "start": 0.5, "end": 0.9},
+            {"text": "drift", "start": 41.0, "end": 42.0},
+            {"text": "drift", "start": 42.0, "end": 43.0},
+        ],
+        "en",
+        max_duration=40.0,
+    )
+    assert [(segment.start, segment.end) for segment in segments] == [(0.1, 0.9)]
+    assert segments[0].text == "real speech"
+
+
+def test_aligned_word_end_is_clamped_to_audio_duration() -> None:
+    segments = _segments_from_words(
+        [
+            {"text": "tail", "start": 39.5, "end": 41.2},
+        ],
+        "en",
+        max_duration=40.0,
+    )
+    assert [(segment.start, segment.end) for segment in segments] == [(39.5, 40.0)]
+
+
 def test_aligned_words_are_owned_once_at_chunk_boundaries() -> None:
     chunks = [
         AudioChunk("chunk-0000", 0, 12, overlap_after=2),

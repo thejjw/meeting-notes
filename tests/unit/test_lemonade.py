@@ -26,6 +26,7 @@ from meeting_notes.timing import build_time_estimate_lines
 
 if TYPE_CHECKING:
     from pathlib import Path
+    from typing import Any
 
 
 def _response(payload: dict[str, object]) -> httpx.Response:
@@ -242,11 +243,31 @@ def test_verbose_json_maps_to_timestamped_segments(
     assert result.segments[0].source["lemonade_model_id"] == backend.model_id
 
 
-def test_lemonade_rejects_unsupported_initial_prompt(tmp_path: Path) -> None:
+def test_lemonade_sends_initial_prompt_and_preserves_configured_language(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    backend = LemonadeASRBackend()
     wav = tmp_path / "sample.wav"
-    wav.write_bytes(b"RIFF")
-    with pytest.raises(ValueError, match="initial prompt"):
-        LemonadeASRBackend().transcribe(wav, initial_prompt="terms")
+    wav.write_bytes(b"RIFF....WAVEfmt ....data....")
+    payload = {
+        "text": "안녕하세요",
+        "duration": 1.0,
+        "detected_language": "english",
+        "segments": [{"start": 0.0, "end": 1.0, "text": "안녕하세요"}],
+    }
+    monkeypatch.setattr(backend, "load_model", lambda: ASRReadiness(True, "ready", "1.0", "vulkan"))
+    captured_data: dict[str, Any] = {}
+
+    def _post(url: str, *, data: dict[str, Any], **kwargs: Any) -> httpx.Response:
+        captured_data.update(data)
+        return _response(payload)
+
+    monkeypatch.setattr(httpx, "post", _post)
+    result = backend.transcribe(wav, initial_prompt="meeting terms", language="ko")
+    assert captured_data.get("prompt") == "meeting terms"
+    assert result.language == "ko"
+    assert result.segments[0].language == "ko"
 
 
 def test_lemonade_413_has_chunking_remediation(

@@ -11,9 +11,14 @@ import time
 from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import structlog
 import typer
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
 from rich.console import Console
 from rich.progress import Progress, SpinnerColumn, TextColumn
 
@@ -54,6 +59,12 @@ from meeting_notes.timing import (
     format_elapsed_duration,
 )
 from meeting_notes.transcript.render import render_all_formats
+from meeting_notes.vad.apply import (
+    cull_asr_segments,
+    detect_speech_regions,
+    resolve_vad_backend,
+    speech_silence_midpoints,
+)
 
 log = structlog.get_logger()
 console = Console(stderr=True)
@@ -378,9 +389,7 @@ def run_pipeline(
                     config=config,
                     error=f"Stage '{stage}' was cancelled.",
                 )
-                _print_pipeline_timing(
-                    "cancelled", time.monotonic() - pipeline_started, manifest
-                )
+                _print_pipeline_timing("cancelled", time.monotonic() - pipeline_started, manifest)
                 raise typer.Exit(130) from exc
             except Exception as e:
                 update_stage_status(manifest, stage, "failed", error=str(e))
@@ -431,9 +440,7 @@ def _print_pipeline_timing(status: str, elapsed_seconds: float, manifest: dict) 
         return
 
     speed = audio_seconds / elapsed_seconds
-    console.print(
-        f"  Audio: {format_duration(audio_seconds)} ({speed:.1f}x real-time speed)"
-    )
+    console.print(f"  Audio: {format_duration(audio_seconds)} ({speed:.1f}x real-time speed)")
 
 
 def _print_dry_run(
@@ -504,6 +511,7 @@ def _run_prepare(
             sample_rate=config.audio.output_sample_rate,
             channels=config.audio.output_channels,
             codec=config.audio.output_codec,
+            channel_strategy=config.audio.normalize.channel_strategy,
             highpass_hz=config.audio.normalize.highpass_hz,
             lowpass_hz=config.audio.normalize.lowpass_hz,
             loudnorm_enabled=config.audio.normalize.loudnorm.enabled,
@@ -546,7 +554,18 @@ def _run_transcribe(job_dir: Path, manifest: dict, config: MeetingNotesConfig) -
                 logical_cores=os.cpu_count() or 1,
             )
 
-        chunks = _transcription_chunks(normalized, manifest, config)
+        vad_backend = resolve_vad_backend(config)
+        speech_regions = detect_speech_regions(normalized, vad_backend, config)
+        silence_midpoints = speech_silence_midpoints(
+            speech_regions,
+            total_duration=float(manifest.get("source", {}).get("duration_seconds") or 0.0),
+        )
+        chunks = _transcription_chunks(
+            normalized,
+            manifest,
+            config,
+            silence_midpoints=silence_midpoints,
+        )
         if len(chunks) == 1 and chunks[0].path == str(normalized):
             result = backend.transcribe(
                 normalized,
@@ -573,6 +592,17 @@ def _run_transcribe(job_dir: Path, manifest: dict, config: MeetingNotesConfig) -
             result = _merge_asr_chunks(chunk_results)
             runtime_identity["chunk_count"] = len(chunks)
             runtime_identity["chunked"] = True
+        if speech_regions is not None:
+            before = len(result.segments)
+            result.segments = cull_asr_segments(
+                result.segments,
+                speech_regions,
+                minimum_coverage=config.vad.cull_min_coverage,
+            )
+            culled = before - len(result.segments)
+            if culled:
+                log.info("vad.cull_summary", culled=culled, kept=len(result.segments))
+                runtime_identity["vad_culled_segments"] = culled
         runtime_identity["backend"] = result.backend
         runtime_identity["device"] = result.device
         if result.raw_output.get("server_version"):
@@ -605,6 +635,8 @@ def _transcription_chunks(
     normalized: Path,
     manifest: dict,
     config: MeetingNotesConfig,
+    *,
+    silence_midpoints: Sequence[float] = (),
 ) -> list[AudioChunk]:
     """Plan configured chunks plus mandatory Lemonade upload-size chunks."""
     duration = float(manifest.get("source", {}).get("duration_seconds") or 0.0)
@@ -626,10 +658,13 @@ def _transcription_chunks(
             # sides, so reserve that duration inside the upload-size budget.
             safe_chunk_seconds = safe_bytes / bytes_per_second
             overlap_reserve = max(0.0, chunking.overlap_seconds) * 2
-            upload_minutes = max(
-                0.001,
-                safe_chunk_seconds - overlap_reserve,
-            ) / 60.0
+            upload_minutes = (
+                max(
+                    0.001,
+                    safe_chunk_seconds - overlap_reserve,
+                )
+                / 60.0
+            )
             max_minutes = min(max_minutes, upload_minutes)
             mode = "fixed"
     elif config.runtime.asr_backend == "qwen3_asr_lemonade":
@@ -646,6 +681,7 @@ def _transcription_chunks(
         max_chunk_minutes=max_minutes,
         overlap_seconds=chunking.overlap_seconds,
         trigger_duration_minutes=chunking.trigger_duration_minutes,
+        silence_midpoints=silence_midpoints,
     )
     if len(chunks) == 1:
         chunks[0].path = str(normalized)

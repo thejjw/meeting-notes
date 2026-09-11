@@ -168,6 +168,14 @@ class AudioNormalizeConfig(BaseModel):
     """Audio normalization settings."""
 
     enabled: bool = True
+    # Channel selection applied before any filter/downmix. The default keeps
+    # the historical behavior: merge every channel into one mono track, which
+    # is correct for typical table-recorder / video-call recordings where all
+    # speakers appear on both channels. Opt-in per-source channels exist for
+    # multichannel captures (e.g. 360 cameras) that isolate speech on one
+    # channel; "auto_snr" picks the louder channel only when the split is
+    # extreme, and still falls back to downmix when channels look balanced.
+    channel_strategy: Literal["downmix", "left", "right", "auto_snr"] = "downmix"
     highpass_hz: int | None = None
     lowpass_hz: int | None = None
     loudnorm: LoudnormConfig = Field(default_factory=LoudnormConfig)
@@ -200,13 +208,21 @@ class VADConfig(BaseModel):
     """Voice Activity Detection settings."""
 
     enabled: bool = True
-    backend: str = "backend_native"
+    # "backend_native": the ASR backend handles voice detection itself and
+    # the pipeline does nothing (historical default). "silero": run Silero VAD
+    # in the pipeline to cull hallucinated segments and align chunk boundaries
+    # with silence. "none": same as backend_native.
+    backend: Literal["none", "backend_native", "silero"] = "backend_native"
     model_path: str | None = None
     threshold: float = 0.50
     min_speech_ms: int = 250
     min_silence_ms: int = 500
     speech_pad_ms: int = 200
     max_speech_seconds: float = 900.0
+    # Fraction of an ASR segment's duration that must overlap detected speech
+    # to keep it when vad.backend is "silero". Lower keeps more borderline
+    # segments; 0 disables culling.
+    cull_min_coverage: float = Field(default=0.5, ge=0.0, le=1.0)
 
 
 class ASRConfig(BaseModel):

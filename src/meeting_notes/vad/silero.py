@@ -78,6 +78,7 @@ class SileroVADBackend(VADBackend):
         import numpy as np
 
         self._load_model()
+        assert self._model is not None
 
         # Read audio file
         with wave.open(str(audio_path), "rb") as wf:
@@ -99,19 +100,35 @@ class SileroVADBackend(VADBackend):
                 audio,
             )
 
-        # Process in chunks
-        chunk_size = 512  # Silero expects 512-sample chunks
-        speech_probs = []
+        # Process 512-sample chunks (Silero's window at 16 kHz). The published
+        # silero_vad.onnx is a streaming model whose input is the 512-sample
+        # chunk PREPENDED with a rolling 64-sample context (576-sample
+        # windows), plus recurrent `state` and the sample rate; feeding the
+        # bare chunk silently yields near-zero probabilities on real speech.
+        chunk_size = 512
+        context_size = 64
+        input_names = {item.name for item in self._model.get_inputs()}
+        state = np.zeros((2, 1, 128), dtype=np.float32)
+        sr = np.array(16000, dtype=np.int64)
+        context = np.zeros(context_size, dtype=np.float32)
+        speech_probs: list[float] = []
 
         for i in range(0, len(audio), chunk_size):
             chunk = audio[i : i + chunk_size]
             if len(chunk) < chunk_size:
                 chunk = np.pad(chunk, (0, chunk_size - len(chunk)))
+            window = np.concatenate([context, chunk])
 
-            # Get speech probability
-            input_name = self._model.get_inputs()[0].name
-            prob = self._model.run(None, {input_name: chunk.reshape(1, -1)})[0]
-            speech_probs.append(float(prob[0]))
+            if "state" in input_names:
+                prob, state = self._model.run(
+                    None, {"input": window.reshape(1, -1), "state": state, "sr": sr}
+                )
+                speech_probs.append(float(np.asarray(prob).reshape(-1)[0]))
+                context = window[-context_size:]
+            else:
+                # Legacy single-input export.
+                prob = self._model.run(None, {"input": window.reshape(1, -1)})[0]
+                speech_probs.append(float(np.asarray(prob).reshape(-1)[0]))
 
         # Convert probabilities to segments
         segments: list[VADSegment] = []
@@ -135,7 +152,9 @@ class SileroVADBackend(VADBackend):
                 if in_speech:
                     silence_count += chunk_size
                     if silence_count >= min_silence_samples:
-                        speech_end = sample_idx + speech_pad_samples
+                        speech_end = min(
+                            sample_idx + speech_pad_samples, len(audio)
+                        )
                         speech_duration = speech_end - speech_start
                         if speech_duration >= min_speech_samples:
                             segments.append(

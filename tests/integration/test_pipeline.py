@@ -9,9 +9,11 @@ import pytest
 
 from meeting_notes.audio.inspect import inspect_media
 from meeting_notes.audio.normalize import normalize_audio
+from meeting_notes.config import MeetingNotesConfig
 from meeting_notes.jobs import create_job_dir, load_manifest, make_job_slug, save_manifest
 from meeting_notes.minutes.render import render_minutes
 from meeting_notes.naming import generate_filenames, sanitize_short_title
+from meeting_notes.pipeline import _run_prepare
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -50,6 +52,22 @@ class TestAudioPipeline:
         assert output.exists()
         assert output.stat().st_size > 0
 
+    def test_run_prepare_applies_configured_sample_rate(self, tmp_path: Path) -> None:
+        """Regression: audio.output_sample_rate must reach normalize_audio.
+
+        The wiring was silently dropped once, leaving every recording at the
+        16000 Hz default regardless of configuration.
+        """
+        source = _create_test_wav(tmp_path / "test.wav", duration_sec=1.0, sample_rate=44100)
+        job_dir = create_job_dir(tmp_path, "job-sample-rate", resume=False)
+        manifest = load_manifest(job_dir)
+        config = MeetingNotesConfig(audio={"output_sample_rate": 8000})
+
+        _run_prepare(source, job_dir, manifest, config)
+
+        normalized = job_dir / "audio" / "normalized.wav"
+        with wave.open(str(normalized), "rb") as wf:
+            assert wf.getframerate() == 8000
 
 @pytest.mark.integration
 class TestJobPipeline:

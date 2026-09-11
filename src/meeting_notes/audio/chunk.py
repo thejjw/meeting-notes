@@ -11,6 +11,7 @@ import structlog
 from meeting_notes.subprocess_utils import run_command
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from pathlib import Path
 
 log = structlog.get_logger()
@@ -39,6 +40,8 @@ def compute_chunks(
     max_chunk_minutes: float = 20.0,
     overlap_seconds: float = 2.0,
     trigger_duration_minutes: float = 45.0,
+    silence_midpoints: Sequence[float] = (),
+    snap_tolerance_seconds: float = 30.0,
 ) -> list[AudioChunk]:
     """Compute chunk boundaries for a recording.
 
@@ -48,10 +51,23 @@ def compute_chunks(
         max_chunk_minutes: Maximum chunk duration in minutes.
         overlap_seconds: Overlap between adjacent chunks.
         trigger_duration_minutes: Duration threshold for auto chunking.
+        silence_midpoints: Optional VAD-derived silence gap midpoints.
+            Interior chunk boundaries snap to the nearest midpoint when one
+            falls within snap_tolerance_seconds, so chunks split on silence.
+        snap_tolerance_seconds: Maximum distance for a boundary snap.
 
     Returns:
         List of AudioChunk objects.
     """
+
+    def _snap(second: float) -> float:
+        if not silence_midpoints:
+            return second
+        nearest = min(silence_midpoints, key=lambda m: abs(m - second))
+        if abs(nearest - second) <= snap_tolerance_seconds:
+            return nearest
+        return second
+
     max_chunk_sec = max_chunk_minutes * 60
     trigger_sec = trigger_duration_minutes * 60
 
@@ -69,7 +85,10 @@ def compute_chunks(
     chunk_idx = 0
 
     while pos < total_duration:
-        end = min(pos + max_chunk_sec, total_duration)
+        raw_end = min(pos + max_chunk_sec, total_duration)
+        end = _snap(raw_end) if raw_end < total_duration else raw_end
+        if end <= pos:
+            end = raw_end
         overlap_before = overlap_seconds if chunk_idx > 0 else 0.0
         overlap_after = overlap_seconds if end < total_duration else 0.0
 
@@ -155,8 +174,7 @@ def materialize_audio_chunks(
         result = run_command(args, timeout=300.0, label=f"ffmpeg-{chunk.chunk_id}")
         if not result.success:
             raise RuntimeError(
-                f"FFmpeg chunk extraction failed for {chunk.chunk_id}: "
-                f"{result.stderr[:500]}"
+                f"FFmpeg chunk extraction failed for {chunk.chunk_id}: {result.stderr[:500]}"
             )
         chunk.path = str(output_path)
     return chunks

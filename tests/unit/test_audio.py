@@ -8,7 +8,10 @@ from typing import TYPE_CHECKING
 import pytest
 
 from meeting_notes.audio.inspect import MediaInfo, inspect_media
-from meeting_notes.audio.normalize import create_normalized_path, normalize_audio
+from meeting_notes.audio.normalize import (
+    create_normalized_path,
+    normalize_audio,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -93,3 +96,27 @@ class TestAudioNormalization:
     def test_create_normalized_path(self, tmp_path: Path) -> None:
         path = create_normalized_path(tmp_path / "job", "recording.m4a")
         assert path == tmp_path / "job" / "audio" / "normalized.wav"
+
+    def test_channel_strategy_downmix_is_default_and_identical(self, tmp_path: Path) -> None:
+        wav = _create_test_wav(tmp_path / "input.wav", duration_sec=1.0)
+        output_default = tmp_path / "out_default.wav"
+        output_explicit = tmp_path / "out_explicit.wav"
+        normalize_audio(wav, output_default)
+        normalize_audio(wav, output_explicit, channel_strategy="downmix")
+        assert output_default.stat().st_size == output_explicit.stat().st_size
+
+    def test_channel_strategy_rejects_unknown(self, tmp_path: Path) -> None:
+        wav = _create_test_wav(tmp_path / "input.wav", duration_sec=1.0)
+        with pytest.raises(ValueError, match="channel_strategy"):
+            normalize_audio(
+                wav,
+                tmp_path / "output.wav",
+                channel_strategy="both",
+            )
+
+    def test_channel_strategy_left_on_mono_falls_back_to_downmix(self, tmp_path: Path) -> None:
+        wav = _create_test_wav(tmp_path / "input.wav", duration_sec=1.0)
+        output = tmp_path / "output.wav"
+        result = normalize_audio(wav, output, channel_strategy="left")
+        assert result.exists()
+        assert result.stat().st_size > 0

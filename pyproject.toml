@@ -43,8 +43,11 @@ faster-whisper = [
 diarization = [
     "pyannote.audio>=3.1.0",
 ]
+vad = [
+    "onnxruntime>=1.16.0",
+]
 all = [
-    "meeting-notes[whisper-openai,faster-whisper,diarization]",
+    "meeting-notes[whisper-openai,faster-whisper,diarization,vad]",
 ]
 
 [project.scripts]
