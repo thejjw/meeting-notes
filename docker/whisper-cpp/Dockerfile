@@ -1,6 +1,6 @@
 FROM ubuntu:24.04 AS builder
 ARG DEBIAN_FRONTEND=noninteractive
-ARG WHISPER_CPP_VERSION=v1.9.1
+ARG WHISPER_CPP_VERSION=v1.9.6
 ARG WHISPER_BACKEND=cpu
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential ca-certificates cmake git libvulkan-dev glslc spirv-headers \

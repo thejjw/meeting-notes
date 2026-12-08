@@ -9,6 +9,7 @@ import typer
 from rich.console import Console
 
 from meeting_notes import __version__
+from meeting_notes.artifacts import WHISPER_CPP_VERSION
 
 app = typer.Typer(
     name="meeting-notes",
@@ -244,7 +245,7 @@ def runtime_status(
 @runtime_app.command("install")
 def runtime_install(
     device: Annotated[str, typer.Option("--device", help="cpu, vulkan, or cuda")] = "cpu",
-    version: Annotated[str, typer.Option("--version")] = "v1.9.1",
+    version: Annotated[str, typer.Option("--version")] = WHISPER_CPP_VERSION,
     config_path: Annotated[str | None, typer.Option("--config")] = None,
     yes: Annotated[bool, typer.Option("--yes", "-y")] = False,
 ) -> None:

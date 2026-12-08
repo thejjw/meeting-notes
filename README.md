@@ -422,7 +422,7 @@ summarization:
   enabled: true
   backend: codex                 # codex, opencode, mimo, claude, local_command
   codex:
-    model: gpt-5.6-terra         # null inherits the Codex CLI default
+    model: gpt-6-luna            # null inherits the Codex CLI default
     reasoning_effort: null       # null inherits the Codex CLI default
   claude:
     model: sonnet                # floating alias; null inherits Claude settings
@@ -669,7 +669,7 @@ For routine transcript summarization, the recommended economical presets are:
 summarization:
   backend: codex
   codex:
-    model: gpt-5.6-terra
+    model: gpt-6-luna
     reasoning_effort: null
 ```
 
@@ -683,9 +683,9 @@ summarization:
     effort: null
 ```
 
-Use `gpt-5.6-sol` or `opus` for quality-first runs. Claude's `sonnet` and
+Use `gpt-6.2-sol`, `gpt-6.2-astra`, or `opus` for quality-first runs. Claude's `sonnet` and
 `opus` names are provider-supported floating aliases. Codex model names should
-use documented full IDs such as `gpt-5.6-terra`; bare `terra` is not a
+use documented full IDs such as `gpt-6-luna`; bare `luna` is not a
 documented Codex alias. Set Codex `reasoning_effort` explicitly when stable
 behavior matters, or leave it null to inherit the provider default.
 When Codex or Claude is selected, the interactive configuration wizard offers
@@ -1042,7 +1042,7 @@ and all other model licenses continue to apply when archives are copied.
 
 CPU installs use SHA-256-verified upstream release archives. Vulkan installs are
 native source builds because upstream does not publish Windows/Linux Vulkan binaries.
-Both paths pin whisper.cpp `v1.9.1`.
+Both paths pin whisper.cpp `v1.9.6` (prebuilt binaries from upstream release `b5907`).
 
 ```bash
 uv run meeting-notes runtime install --device cpu --config meeting-notes.yaml

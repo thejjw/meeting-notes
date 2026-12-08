@@ -20,6 +20,7 @@ from typing import Any, cast
 from meeting_notes.artifacts import (
     CPU_ARCHIVES,
     CUDA_ARCHIVES,
+    WHISPER_CPP_BINARY_TAG,
     WHISPER_CPP_REPOSITORY,
     WHISPER_CPP_REVISION,
     WHISPER_CPP_VERSION,
@@ -84,7 +85,7 @@ def select_cpu_asset(
     filename, digest = metadata
     return RuntimeAsset(
         filename=filename,
-        url=f"https://github.com/ggml-org/whisper.cpp/releases/download/{version}/{filename}",
+        url=f"https://github.com/ggml-org/whisper.cpp/releases/download/{WHISPER_CPP_BINARY_TAG}/{filename}",
         sha256=digest,
         platform=os_name,
         architecture=arch,
@@ -114,7 +115,7 @@ def select_cuda_asset(
     filename, digest = metadata
     return RuntimeAsset(
         filename=filename,
-        url=f"https://github.com/ggml-org/whisper.cpp/releases/download/{version}/{filename}",
+        url=f"https://github.com/ggml-org/whisper.cpp/releases/download/{WHISPER_CPP_BINARY_TAG}/{filename}",
         sha256=digest,
         platform=os_name,
         architecture=arch,

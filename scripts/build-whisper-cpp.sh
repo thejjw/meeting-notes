@@ -2,7 +2,7 @@
 set -euo pipefail
 
 BACKEND="${1:-cpu}"
-VERSION="${WHISPER_CPP_VERSION:-v1.9.1}"
+VERSION="${WHISPER_CPP_VERSION:-v1.9.6}"
 case "$BACKEND" in cpu|vulkan) ;; *) echo "Usage: $0 [cpu|vulkan]" >&2; exit 2;; esac
 for command in cmake git c++; do
     command -v "$command" >/dev/null || { echo "$command is required" >&2; exit 1; }

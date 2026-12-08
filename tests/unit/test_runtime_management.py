@@ -53,6 +53,14 @@ if TYPE_CHECKING:
 def test_select_windows_x64_verified_asset() -> None:
     asset = select_cpu_asset(system="Windows", machine="AMD64")
     assert asset.filename == "whisper-bin-x64.zip"
+    assert "/releases/download/b5907/whisper-bin-x64.zip" in asset.url
+    assert len(asset.sha256) == 64
+
+
+def test_select_windows_arm64_verified_asset() -> None:
+    asset = select_cpu_asset(system="Windows", machine="ARM64")
+    assert asset.filename == "whisper-bin-win-cpu-arm64.zip"
+    assert "/releases/download/b5907/whisper-bin-win-cpu-arm64.zip" in asset.url
     assert len(asset.sha256) == 64
 
 
@@ -63,8 +71,9 @@ def test_select_linux_arm64_asset() -> None:
 
 def test_select_cuda_asset_windows_x64() -> None:
     asset = select_cuda_asset(system="Windows", machine="AMD64")
-    assert asset.filename == "whisper-cublas-12.4.0-bin-x64.zip"
-    assert asset.sha256 == "106a2030eff8998e4ef320fe72e263a78449e9040386ee27c41ea80b001b601b"
+    assert asset.filename == "whisper-bin-win-cuda-12.4.0-x64.zip"
+    assert asset.sha256 == "34f872ce724ca1ff0a4afca481853e5ee74250f8cb22153e499f953562846039"
+    assert "/releases/download/b5907/whisper-bin-win-cuda-12.4.0-x64.zip" in asset.url
     assert asset.platform == "windows"
     assert asset.architecture == "x86_64"
 
@@ -228,7 +237,7 @@ def test_safe_tar_rejects_symlink(tmp_path: Path) -> None:
 def test_vulkan_build_commands_are_pinned(tmp_path: Path) -> None:
     commands = build_commands(tmp_path / "source", tmp_path / "build", tmp_path / "install")
     assert "--branch" in commands[0]
-    assert "v1.9.1" in commands[0]
+    assert "v1.9.6" in commands[0]
     assert "-DGGML_VULKAN=1" in commands[1]
 
 

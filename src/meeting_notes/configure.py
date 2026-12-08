@@ -15,6 +15,7 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
+from meeting_notes.artifacts import WHISPER_CPP_VERSION
 from meeting_notes.config import (
     DEFAULT_CONFIG_PATH,
     MeetingNotesConfig,
@@ -176,8 +177,9 @@ def _prompt_summarization_config(
         ]
     elif backend == "codex":
         choices = [
-            ("gpt-5.6-terra", "GPT-5.6 Terra (recommended: balanced cost and quality)"),
-            ("gpt-5.6-sol", "GPT-5.6 Sol (flagship quality)"),
+            ("gpt-6-luna", "GPT-6 Luna (recommended: fast, cost-effective summarization)"),
+            ("gpt-6.2-sol", "GPT-6.2 Sol (balanced quality and cost)"),
+            ("gpt-6.2-astra", "GPT-6.2 Astra (flagship quality and complex reasoning)"),
             (None, "Provider default"),
             ("custom", "Custom model ID"),
         ]
@@ -1386,7 +1388,9 @@ def _target_config_path(config_path: str | None) -> Path:
     return resolved
 
 
-def _provision_runtime(config: MeetingNotesConfig, version: str = "v1.9.1") -> Path:
+def _provision_runtime(
+    config: MeetingNotesConfig, version: str = WHISPER_CPP_VERSION
+) -> Path:
     from meeting_notes.runtime import install_cpu, install_cuda, install_vulkan
 
     if config.runtime.device not in {"cpu", "vulkan", "cuda"}:
@@ -1732,7 +1736,7 @@ def run_runtime_status(output_json: bool = False, config_path: str | None = None
 
 def run_runtime_install(
     device: str = "cpu",
-    version: str = "v1.9.1",
+    version: str = WHISPER_CPP_VERSION,
     config_path: str | None = None,
     yes: bool = False,
 ) -> None:

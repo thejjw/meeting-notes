@@ -284,13 +284,29 @@ class TestTranscriptionWizard:
 
 
 class TestSummarizationWizard:
-    def test_recommends_terra_for_codex(self) -> None:
+    def test_recommends_luna_for_codex(self) -> None:
         diagnostics = SystemDiagnostics()
         diagnostics.tools.codex_available = True
         with patch("typer.prompt", side_effect=[1, 1, 1]):
             assert _prompt_summarization_config(diagnostics) == (
                 "codex",
-                "gpt-5.6-terra",
+                "gpt-6-luna",
+                None,
+            )
+
+    def test_selects_sol_and_astra_for_codex(self) -> None:
+        diagnostics = SystemDiagnostics()
+        diagnostics.tools.codex_available = True
+        with patch("typer.prompt", side_effect=[1, 2, 1]):
+            assert _prompt_summarization_config(diagnostics) == (
+                "codex",
+                "gpt-6.2-sol",
+                None,
+            )
+        with patch("typer.prompt", side_effect=[1, 3, 1]):
+            assert _prompt_summarization_config(diagnostics) == (
+                "codex",
+                "gpt-6.2-astra",
                 None,
             )
 
@@ -317,7 +333,7 @@ class TestSummarizationWizard:
     def test_provider_default_is_null(self) -> None:
         diagnostics = SystemDiagnostics()
         diagnostics.tools.codex_available = True
-        with patch("typer.prompt", side_effect=[1, 3, 1]):
+        with patch("typer.prompt", side_effect=[1, 4, 1]):
             assert _prompt_summarization_config(diagnostics) == ("codex", None, None)
 
     def test_codex_reasoning_effort_can_be_selected(self) -> None:
@@ -326,7 +342,7 @@ class TestSummarizationWizard:
         with patch("typer.prompt", side_effect=[1, 1, 3]):
             assert _prompt_summarization_config(diagnostics) == (
                 "codex",
-                "gpt-5.6-terra",
+                "gpt-6-luna",
                 "medium",
             )
 
@@ -336,7 +352,7 @@ class TestSummarizationWizard:
         with patch("typer.prompt", side_effect=[1, 1, 5, "xhigh"]):
             assert _prompt_summarization_config(diagnostics) == (
                 "codex",
-                "gpt-5.6-terra",
+                "gpt-6-luna",
                 "xhigh",
             )
 

@@ -1,5 +1,3 @@
-version: "3.8"
-
 services:
   whisper-cpp:
     build:
@@ -8,7 +6,7 @@ services:
     image: meeting-notes-whisper-cpp
     volumes:
       - ../models:/models
-    entrypoint: ["/usr/local/bin/whisper-cli"]
+    entrypoint: ["/opt/whisper/bin/whisper-cli"]
     command: ["--help"]
 
   # Example: Run transcription

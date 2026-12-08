@@ -2,33 +2,38 @@
 
 from __future__ import annotations
 
-WHISPER_CPP_VERSION = "v1.9.1"
-WHISPER_CPP_REVISION = "f049fff95a089aa9969deb009cdd4892b3e74916"
+WHISPER_CPP_VERSION = "v1.9.6"
+WHISPER_CPP_BINARY_TAG = "b5907"
+WHISPER_CPP_REVISION = "96ec4d9823e9d0211944172da35f9f29134af990"
 WHISPER_CPP_REPOSITORY = "https://github.com/ggml-org/whisper.cpp.git"
 
 CPU_ARCHIVES: dict[tuple[str, str], tuple[str, str]] = {
     ("windows", "x86_64"): (
         "whisper-bin-x64.zip",
-        "7d8be46ecd31828e1eb7a2ecdd0d6b314feafd82163038ab6092594b0a063539",
+        "ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b",
     ),
     ("windows", "x86"): (
         "whisper-bin-Win32.zip",
-        "be1ea26c9665f1165a2f3afb64f24476c09ba7da479c844bf33ef2870d47c954",
+        "6758a64559eaf8a83e74b50040a234fb9a690c6e97190c1576216c90bbd8f7ec",
+    ),
+    ("windows", "arm64"): (
+        "whisper-bin-win-cpu-arm64.zip",
+        "4e522946827dcbc517d3cd7ee8d6cfe760e8143076924ac8513622694aa3ccfd",
     ),
     ("linux", "x86_64"): (
         "whisper-bin-ubuntu-x64.tar.gz",
-        "f3bf3b4369a99b54665b0f19b88483b30de27f25963b0414235dea03198515c5",
+        "a6199027fe5b4239c84171d2bca4c0ff44ec86a515494d5a39b237b212d429bd",
     ),
     ("linux", "arm64"): (
         "whisper-bin-ubuntu-arm64.tar.gz",
-        "e0b66cd551ff6f2a28fabe3c6e89691eea037bb76833493abb9a71ca788994b3",
+        "da2e86ac058e1db0281167355428665b82c0d92e4506d186a3894bec55ceefef",
     ),
 }
 
 CUDA_ARCHIVES: dict[tuple[str, str], tuple[str, str]] = {
     ("windows", "x86_64"): (
-        "whisper-cublas-12.4.0-bin-x64.zip",
-        "106a2030eff8998e4ef320fe72e263a78449e9040386ee27c41ea80b001b601b",
+        "whisper-bin-win-cuda-12.4.0-x64.zip",
+        "34f872ce724ca1ff0a4afca481853e5ee74250f8cb22153e499f953562846039",
     ),
 }
 

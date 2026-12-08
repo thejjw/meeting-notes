@@ -1,7 +1,7 @@
 param(
     [ValidateSet("cpu", "vulkan")]
     [string]$Backend = "cpu",
-    [string]$Version = "v1.9.1"
+    [string]$Version = "v1.9.6"
 )
 $ErrorActionPreference = "Stop"
 

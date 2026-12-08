@@ -3,28 +3,32 @@
 # Update these figures when upstream documentation changes.
 
 version: 1
-last_updated: "2026-07-22"
+last_updated: "2026-12-08"
 
 whisper_cpp:
-  version: "v1.9.1"
-  source_revision: "f049fff95a089aa9969deb009cdd4892b3e74916"
+  version: "v1.9.6"
+  binary_release_tag: "b5907"
+  source_revision: "96ec4d9823e9d0211944172da35f9f29134af990"
   cpu_archives:
     windows-x86_64:
       filename: whisper-bin-x64.zip
-      sha256: 7d8be46ecd31828e1eb7a2ecdd0d6b314feafd82163038ab6092594b0a063539
+      sha256: ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b
     windows-x86:
       filename: whisper-bin-Win32.zip
-      sha256: be1ea26c9665f1165a2f3afb64f24476c09ba7da479c844bf33ef2870d47c954
+      sha256: 6758a64559eaf8a83e74b50040a234fb9a690c6e97190c1576216c90bbd8f7ec
+    windows-arm64:
+      filename: whisper-bin-win-cpu-arm64.zip
+      sha256: 4e522946827dcbc517d3cd7ee8d6cfe760e8143076924ac8513622694aa3ccfd
     linux-x86_64:
       filename: whisper-bin-ubuntu-x64.tar.gz
-      sha256: f3bf3b4369a99b54665b0f19b88483b30de27f25963b0414235dea03198515c5
+      sha256: a6199027fe5b4239c84171d2bca4c0ff44ec86a515494d5a39b237b212d429bd
     linux-arm64:
       filename: whisper-bin-ubuntu-arm64.tar.gz
-      sha256: e0b66cd551ff6f2a28fabe3c6e89691eea037bb76833493abb9a71ca788994b3
+      sha256: da2e86ac058e1db0281167355428665b82c0d92e4506d186a3894bec55ceefef
   cuda_archives:
     windows-x86_64:
-      filename: whisper-cublas-12.4.0-bin-x64.zip
-      sha256: 106a2030eff8998e4ef320fe72e263a78449e9040386ee27c41ea80b001b601b
+      filename: whisper-bin-win-cuda-12.4.0-x64.zip
+      sha256: 34f872ce724ca1ff0a4afca481853e5ee74250f8cb22153e499f953562846039
 
 models:
   Qwen3-ASR-1.7B-GGUF-Q8_0:

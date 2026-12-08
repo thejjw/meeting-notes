@@ -44,6 +44,14 @@ All notable changes to meeting-notes will be documented in this file.
   available, the end-to-end real-time processing speed on completion.
 
 ### Changed
+- Updated Codex summarization model presets to `gpt-6-luna` (default),
+  `gpt-6.2-sol`, and `gpt-6.2-astra` across the configuration wizard, example
+  configuration, and documentation.
+- Updated pinned `whisper.cpp` runtime from `v1.9.1` to `v1.9.6` (with prebuilt
+  binaries fetched from upstream release `b5907`, including Windows ARM64 CPU
+  and updated CUDA archive filenames/checksums).
+- Upgraded Python dependency lockfile (`uv.lock`) and widened `[build-system]`
+  `uv_build` upper bound to `<0.14.0` in `pyproject.toml`.
 - Lemonade Whisper acceleration now supports explicit Vulkan or NPU selection,
   validates Lemonade's exact recipe backend instead of its generic `gpu` label,
   and keeps local whisper.cpp CPU as the default baseline.
