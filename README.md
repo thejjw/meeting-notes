@@ -683,7 +683,7 @@ summarization:
     effort: null
 ```
 
-Use `gpt-6.2-sol`, `gpt-6.2-astra`, or `opus` for quality-first runs. Claude's `sonnet` and
+Use `gpt-6.2-sol`, `gpt-6.3-astra`, or `opus` for quality-first runs. Claude's `sonnet` and
 `opus` names are provider-supported floating aliases. Codex model names should
 use documented full IDs such as `gpt-6-luna`; bare `luna` is not a
 documented Codex alias. Set Codex `reasoning_effort` explicitly when stable

@@ -180,7 +180,7 @@ def _prompt_summarization_config(
         choices = [
             ("gpt-6-luna", "GPT-6 Luna (recommended: fast, cost-effective summarization)"),
             ("gpt-6.2-sol", "GPT-6.2 Sol (balanced quality and cost)"),
-            ("gpt-6.2-astra", "GPT-6.2 Astra (flagship quality and complex reasoning)"),
+            ("gpt-6.3-astra", "GPT-6.3 Astra (flagship quality and complex reasoning)"),
             (None, "Provider default"),
             ("custom", "Custom model ID"),
         ]

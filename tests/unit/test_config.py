@@ -306,7 +306,7 @@ class TestSummarizationWizard:
         with patch("typer.prompt", side_effect=[1, 3, 1]):
             assert _prompt_summarization_config(diagnostics) == (
                 "codex",
-                "gpt-6.2-astra",
+                "gpt-6.3-astra",
                 None,
             )
 
