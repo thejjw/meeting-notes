@@ -4,6 +4,15 @@ All notable changes to meeting-notes will be documented in this file.
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-27
+
+- `configure --accept-defaults` now refuses to replace existing settings without
+  `--overwrite`, which saves a backup. Interactive replacement defaults to no.
+- Setup warns when Codex summarization needs installation or login.
+- `doctor --json` and model, runtime, cache and diarization status JSON can now
+  be piped directly to other programs.
+- Use `uv sync --locked` for reproducible installs.
+
 ## [0.1.1] - 2026-12-27
 
 - `config show --json` prints resolved configuration to stdout for scripts.

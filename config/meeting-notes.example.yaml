@@ -7,7 +7,7 @@ setup:
   completed: true
   profile: safe-cpu
   created_at: null
-  created_by_version: "0.1.1"
+  created_by_version: "0.1.2"
   resource_catalog_version: 1
 
 project:

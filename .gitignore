@@ -13,9 +13,6 @@ build/
 venv/
 env/
 
-# uv
-uv.lock
-
 # IDE
 .vscode/
 .idea/
@@ -58,6 +55,7 @@ data/benchmarks/
 
 # Meeting notes config (user-specific)
 meeting-notes.yaml
+*.yaml.*.bak
 !config/meeting-notes.example.yaml
 
 # Generated benchmark configs (keep only .example)
