@@ -24,6 +24,12 @@ to return to the development environment without extras.
 ## Project Structure
 
 - `src/meeting_notes/` - Main package
+  - `cli.py` - Command definitions and option parsing
+  - `configure.py` - Interactive and unattended setup, configuration editing
+  - `diagnostics.py` - Doctor, readiness checks and resource estimates
+  - `management.py` - Runtime and model provisioning, verification and cache commands
+  - `pipeline.py` - Job orchestration and processing stages
+- `docs/` - [Quickstart](docs/quickstart.md), operating guides and design notes
 - `tests/` - Unit and integration tests
 - `config/` - Configuration files and profiles
 - `docker/` - Docker configurations

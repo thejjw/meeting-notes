@@ -58,9 +58,8 @@ CPU or NVIDIA environments but are not the recommended AMD paths maintained by
 the configuration wizard.
 
 Language configuration is shared at `asr.language`, but each engine validates
-its own supported set. `auto` is normally the best choice for recordings that
-substantially mix languages. See the
-[README language guidance](../README.md#language-configuration).
+its own supported set. `auto` detects one dominant language per chunk, not per
+speaker or sentence. See [language configuration](configuration.md#language-configuration).
 
 ## 2. Speaker diarization
 
@@ -80,7 +79,7 @@ or for one `process` invocation.
 Community-1 is gated. Initial setup therefore requires the user's Hugging Face
 consent/login or a verified model backup. Both CPU and ROCm execution reuse the
 project-local restored model. See the
-[diarization setup guide](../README.md#speaker-diarization).
+[diarization setup guide](diarization.md).
 
 Qwen forced alignment and accelerated diarization can share one project-local
 ROCm Python runtime. Provisioning records independent `qwen3_alignment` and
