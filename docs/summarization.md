@@ -19,6 +19,15 @@ real meeting data. The test sends a sample prompt and can incur usage charges.
 
 Set `summarization.enabled: false` to skip summarization (transcript-only mode).
 
+## Prompts and schemas
+
+The default `./prompts/` and `./schemas/` filenames refer to bundled files,
+not files in the current directory. To customize them, set `prompt_path`
+or `output_schema_path` to a distinct path, preferably absolute. For Lemonade
+use `lemonade.prompt_path`; Markdown summaries do not use a JSON schema.
+A missing custom file stops processing rather than silently changing the
+prompt or skipping validation.
+
 ## AMD Lemonade local summarization
 
 The setup wizard offers Lemonade summarization independently from the ASR

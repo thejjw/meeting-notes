@@ -37,8 +37,6 @@ setup:
   completed: true
 summarization:
   backend: local_command
-  prompt_path: missing-prompt.md
-  output_schema_path: missing-schema.json
   local_command:
     protocol: request_json_v1
     command: [probe]
@@ -47,7 +45,7 @@ summarization:
     )
 
     with patch(
-        "meeting_notes.summarizer_probe.get_adapter",
+        "meeting_notes.summarization.adapters.get_adapter",
         return_value=_ProbeAdapter(),
     ):
         payload = run_summarizer_test(config_path=str(config), output_json=True)

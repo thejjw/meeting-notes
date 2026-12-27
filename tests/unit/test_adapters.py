@@ -27,6 +27,7 @@ from meeting_notes.summarization.adapters import (
     register_adapter,
     summarizer_provenance,
 )
+from meeting_notes.summary_resources import summary_paths
 
 
 class TestSummaryResult:
@@ -505,7 +506,8 @@ def test_claude_structured_output_and_powershell_launcher(tmp_path: Path) -> Non
 
 
 def test_schema_validation_with_user_clarifications() -> None:
-    schema_path = Path("schemas/meeting-summary.schema.json")
+    _, schema_path = summary_paths(MeetingNotesConfig().summarization)
+    assert schema_path is not None
     adapter = CodexAdapter()
     data = {
         "title": "API Auth Meeting",

@@ -6,13 +6,15 @@ import hashlib
 import json
 import os
 import re
+from contextlib import suppress
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from meeting_notes.transcript.render import format_timestamp
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from meeting_notes.config import MeetingNotesConfig
 
 
@@ -91,15 +93,6 @@ def render_transcript_variants(data: dict[str, Any], directory: Path) -> dict[st
     return paths
 
 
-def _path_fingerprint(raw: str | None) -> str | None:
-    if not raw:
-        return None
-    path = Path(raw)
-    if not path.exists() or not path.is_file():
-        return None
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
 def _clean_error(
     error: BaseException | str | None,
     sensitive_values: list[str] | None = None,
@@ -152,6 +145,7 @@ def write_run_report(
 ) -> Path:
     """Write a concise, sanitized Markdown record for one attempt."""
     from meeting_notes.summarization.adapters import summarizer_provenance
+    from meeting_notes.summary_resources import summary_paths
 
     ended_at = datetime.now(UTC).isoformat()
     provenance = summarizer_provenance(config.summarization)
@@ -187,17 +181,14 @@ def write_run_report(
         lines.append(f"- Summary format: `{provider_stage['output_format']}`")
     if provider_stage.get("quality_tier"):
         lines.append(f"- Summary quality tier: `{provider_stage['quality_tier']}`")
-    prompt_path = (
-        config.summarization.lemonade.prompt_path
-        if config.summarization.backend == "lemonade"
-        else config.summarization.prompt_path
-    )
-    prompt_hash = _path_fingerprint(prompt_path)
-    schema_hash = (
-        None
-        if config.summarization.backend == "lemonade"
-        else _path_fingerprint(config.summarization.output_schema_path)
-    )
+    prompt_hash = schema_hash = None
+    if config.summarization.enabled:
+        # A failed resource lookup must not prevent reporting the original failure.
+        with suppress(OSError):
+            prompt_path, schema_path = summary_paths(config.summarization)
+            prompt_hash = hashlib.sha256(prompt_path.read_bytes()).hexdigest()
+            if schema_path:
+                schema_hash = hashlib.sha256(schema_path.read_bytes()).hexdigest()
     for label, value in (
         ("Transcript SHA-256", transcript_sha256),
         ("Speaker mapping SHA-256", mapping_sha256),

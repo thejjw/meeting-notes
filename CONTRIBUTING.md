@@ -31,10 +31,11 @@ to return to the development environment without extras.
   - `pipeline.py` - Job orchestration and processing stages
 - `docs/` - [Quickstart](docs/quickstart.md), operating guides and design notes
 - `tests/` - Unit and integration tests
-- `config/` - Configuration files and profiles
+- `config/` - Configuration examples
+- `src/meeting_notes/presets/` - Bundled profiles
 - `docker/` - Docker configurations
-- `prompts/` - Summarization prompts
-- `schemas/` - JSON schemas
+- `src/meeting_notes/prompts/` - Bundled summarization prompts
+- `src/meeting_notes/schemas/` - Bundled JSON schemas
 
 ## Python Version Requirement (`==3.12.*`)
 

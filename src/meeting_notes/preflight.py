@@ -58,21 +58,11 @@ def _check_diarization(options: DiarizationConfig) -> None:
 
 
 def _check_summarization(options: SummarizationConfig, *, local_only: bool) -> None:
+    from meeting_notes.summarization.adapters import LemonadeAdapter
+    from meeting_notes.summary_resources import summary_provider
+
     backend = options.backend
-    if local_only and backend in {"codex", "codex_cli", "opencode", "mimo", "claude"}:
-        raise JobError(f"Summarization adapter '{backend}' is not allowed with --local-only.")
-
-    from meeting_notes.summarization.adapters import (
-        LemonadeAdapter,
-        configured_adapter_options,
-        get_adapter,
-    )
-
-    adapter = get_adapter(backend, **configured_adapter_options(options))
-    if not adapter.is_available():
-        if isinstance(adapter, LemonadeAdapter):
-            raise JobError(f"Start Lemonade Server at {adapter.base_url} for summarization.")
-        raise JobError(f"Summarization adapter '{backend}' unavailable. Check command and PATH.")
+    adapter = summary_provider(options, local_only=local_only).adapter
 
     if backend in {"codex", "codex_cli"}:
         executable = options.codex.executable
