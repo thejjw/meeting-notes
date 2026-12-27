@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from typer.testing import CliRunner
 
 from meeting_notes.clarifications import (
     ClarificationError,
@@ -15,8 +16,10 @@ from meeting_notes.clarifications import (
     load_answers,
     write_template,
 )
+from meeting_notes.cli import app
 from meeting_notes.config import MeetingNotesConfig
-from meeting_notes.jobs import load_manifest, save_manifest
+from meeting_notes.errors import JobError
+from meeting_notes.jobs import job_lock, load_manifest, save_manifest
 from meeting_notes.transcript.glossary import (
     Glossary,
     GlossaryTerm,
@@ -92,6 +95,18 @@ def _config(tmp_path: Path, *, summarization_enabled: bool = True) -> MeetingNot
         glossary={"path": str(tmp_path / "global-glossary.yaml")},
         summarization={"enabled": summarization_enabled},
     )
+
+
+def test_locked_clarify_apply_preserves_job(tmp_path: Path) -> None:
+    job = _job(tmp_path)
+    before = {p: p.read_bytes() for p in job.rglob("*") if p.is_file()}
+    with job_lock(job):
+        with pytest.raises(JobError, match="already locked"):
+            apply_clarifications(job_dir=job, answers_path=None, config=MeetingNotesConfig())
+        result = CliRunner().invoke(app, ["clarify", "apply", str(job)])
+    assert result.exit_code == 1
+    assert "already locked" in result.output
+    assert {p: p.read_bytes() for p in job.rglob("*") if p.is_file()} == before
 
 
 def _answer(job: Path, path: Path, answers: dict[str, str]) -> None:

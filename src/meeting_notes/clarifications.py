@@ -14,9 +14,16 @@ import yaml
 from rich.console import Console
 
 from meeting_notes.config import MeetingNotesConfig, load_config
-from meeting_notes.jobs import atomic_write_text, file_sha256, load_manifest, save_manifest
+from meeting_notes.jobs import (
+    atomic_write_text,
+    file_sha256,
+    load_manifest,
+    locked_job,
+    save_manifest,
+)
 from meeting_notes.minutes.render import render_minutes
 from meeting_notes.naming import generate_filenames, resolve_date, sanitize_short_title
+from meeting_notes.planning import refresh_review_outputs
 from meeting_notes.publication import (
     managed_files,
     publication_paths,
@@ -243,6 +250,7 @@ def _apply_report_stages() -> dict[str, dict[str, str]]:
     }
 
 
+@locked_job
 def apply_clarifications(
     job_dir: Path,
     answers_path: Path | None,
@@ -480,6 +488,7 @@ def apply_clarifications(
         "active_generation": generation_id,
         "generations": generations,
     }
+    refresh_review_outputs(job_dir, manifest, transcript_changed=True)
     save_manifest(job_dir, manifest)
 
     note_suffix = f" and {len(comments)} note(s)" if comments else ""

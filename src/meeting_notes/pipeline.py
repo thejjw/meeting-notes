@@ -47,12 +47,13 @@ from meeting_notes.jobs import (
     job_lock,
     job_path,
     load_manifest,
+    locked_job,
     make_job_slug,
     save_manifest,
     update_stage_status,
 )
 from meeting_notes.json_types import is_dict, is_list
-from meeting_notes.planning import STAGES, plan_stages
+from meeting_notes.planning import STAGES, checkpoint_outputs, plan_stages
 from meeting_notes.preflight import check_dependencies, check_disk_space
 from meeting_notes.profiles import apply_profile
 from meeting_notes.publication import (
@@ -322,7 +323,7 @@ def run_pipeline(
             job_dir = job_path(data_dir, slug, resume=config.project.resume)
             manifest = load_manifest(job_dir)
             source_hash = slug.rsplit("-", 1)[1]
-            plan = plan_stages(
+            plan, reasons = plan_stages(
                 config,
                 job_dir,
                 source,
@@ -333,8 +334,10 @@ def run_pipeline(
                 copy_to_input=copy_to_input,
             )
             if dry_run:
-                _print_dry_run(config, source, job_dir, list(plan))
+                _print_dry_run(config, source, job_dir, list(plan), reasons)
                 return
+            if plan and manifest["stages"]:
+                _print_decisions(list(plan), reasons)
             if not plan:
                 console.print("All stages are up to date.")
                 console.print(f"  Job: {job_dir}")
@@ -436,6 +439,7 @@ def _execute_plan(
                     raise JobError(
                         f"Stage '{stage}' did not complete; stopping before publication."
                     )
+                checkpoint_outputs(job_dir, stage, manifest)
                 manifest["stages"][stage]["config_fingerprint"] = plan[stage]
                 save_manifest(job_dir, manifest)
             except StageCancelledError as exc:
@@ -505,11 +509,18 @@ def _print_pipeline_timing(status: str, elapsed_seconds: float, manifest: Manife
     console.print(f"  Audio: {format_duration(audio_seconds)} ({speed:.1f}x real-time speed)")
 
 
+def _print_decisions(stages: list[str], reasons: dict[str, str]) -> None:
+    for stage, reason in reasons.items():
+        action = "Run" if stage in stages else "Reuse"
+        console.print(f"  {action} {stage}: {reason}", markup=False)
+
+
 def _print_dry_run(
     config: MeetingNotesConfig,
     source: Path,
     job_dir: Path,
     stages: list[str],
+    reasons: dict[str, str] | None = None,
 ) -> None:
     """Print what would be done without executing."""
     console.print("\n[bold]Dry run — resolved configuration[/bold]\n")
@@ -526,8 +537,11 @@ def _print_dry_run(
     console.print("\n[bold]Planned stages:[/bold]")
     if not stages:
         console.print("  All stages are up to date.")
-    for i, stage in enumerate(stages, 1):
-        console.print(f"  [{i}/{len(stages)}] {stage}")
+    if reasons is not None:
+        _print_decisions(stages, reasons)
+    else:
+        for stage in stages:
+            console.print(f"  Run {stage}")
 
 
 def _print_time_estimate(
@@ -683,12 +697,14 @@ def _run_transcribe(job_dir: Path, manifest: Manifest, config: MeetingNotesConfi
 
         # Render output formats
         source_filename = manifest.get("source", {}).get("original_filename", "")
-        render_all_formats(
+        # Merge always requires JSON, even when only subtitle exports were selected.
+        outputs = render_all_formats(
             result,
             job_dir / "asr",
             source_filename=source_filename,
-            formats=config.asr.output_formats,
+            formats=["json", *config.asr.output_formats],
         )
+        manifest["stages"]["transcribe"]["outputs"] = [path.name for path in outputs.values()]
 
         update_stage_status(manifest, "transcribe", "completed")
         return manifest
@@ -1153,65 +1169,21 @@ def _generate_summary_result(
     if not config.summarization.enabled:
         raise SummarizationUnavailable("Summarization is disabled in configuration.")
 
-    from meeting_notes.summarization.adapters import configured_adapter_options, get_adapter
+    from meeting_notes.summary_resources import ProviderUnavailable, summary_provider
 
-    adapter_name = config.summarization.backend
-    is_lemonade = adapter_name == "lemonade"
+    try:
+        provider = summary_provider(config.summarization, local_only=local_only)
+    except ProviderUnavailable as error:
+        raise SummarizationUnavailable(str(error)) from error
     transcript_text = (
         _format_local_summary_transcript(segments)
-        if is_lemonade
+        if config.summarization.backend == "lemonade"
         else format_summary_transcript(segments)
     )
-    configured_prompt = (
-        config.summarization.lemonade.prompt_path
-        if is_lemonade
-        else config.summarization.prompt_path
-    )
-    prompt_path = Path(configured_prompt)
-    prompt = (
-        prompt_path.read_text(encoding="utf-8")
-        if prompt_path.exists()
-        else "Summarize this meeting transcript."
-    )
-    if extra_context:
-        prompt = f"{extra_context}\n\n{prompt}"
-
-    schema_path = None
-    if not is_lemonade and config.summarization.output_schema_path:
-        schema_path = Path(config.summarization.output_schema_path)
-
-    if local_only and adapter_name in ("codex", "codex_cli", "opencode", "mimo", "claude"):
-        raise SummarizationUnavailable(
-            f"Summarization adapter '{adapter_name}' is not allowed with --local-only."
-        )
-
-    adapter = get_adapter(
-        adapter_name,
-        **configured_adapter_options(config.summarization),
-    )
-    if not adapter.is_available():
-        detail = (
-            f" Start Lemonade Server manually at {config.summarization.lemonade.base_url}."
-            if is_lemonade
-            else ""
-        )
-        raise SummarizationUnavailable(
-            f"Summarization adapter '{adapter_name}' is not available.{detail}"
-        )
-    timeout = (
-        config.summarization.lemonade.request_timeout_seconds
-        if is_lemonade
-        else config.summarization.timeout_seconds
-    )
-    return adapter.summarize(
+    return provider.summarize(
         transcript_text,
-        prompt=prompt,
-        schema_path=schema_path,
-        timeout_seconds=timeout,
-        metadata={
-            "language": config.summarization.language,
-            "speaker_resolution": "diarized" if any(s.get("speaker") for s in segments) else "none",
-        },
+        extra_context=extra_context,
+        speaker_resolution="diarized" if any(s.get("speaker") for s in segments) else "none",
     )
 
 
@@ -1575,6 +1547,7 @@ def _invalidate_from(manifest: Manifest, stage: str) -> None:
         if name == stage or name in manifest["stages"]:
             update_stage_status(manifest, name, "pending")
             manifest["stages"][name].pop("config_fingerprint", None)
+            manifest["stages"][name].pop("output_sha256", None)
 
 
 @contextmanager
@@ -1799,6 +1772,7 @@ def run_benchmark(
         console.print(f"  {fmt}: {path}")
 
 
+@locked_job
 def run_clean(job_dir: str, stage: str | None = None, yes: bool = False) -> None:
     """Clean job artifacts."""
     import shutil

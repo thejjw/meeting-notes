@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import uuid
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
@@ -14,7 +15,7 @@ from typing import Any, cast
 import typer
 from rich.console import Console
 
-from meeting_notes.jobs import file_sha256
+from meeting_notes.jobs import file_sha256, job_lock
 
 console = Console(stderr=True)
 
@@ -205,6 +206,11 @@ def _copy_and_verify(deliverables: FinalDeliverables, staging: Path) -> None:
 def run_final_only_cleanup(job_dir: str, *, yes: bool = False, dry_run: bool = False) -> None:
     """Flatten a completed job to its recording, meeting notes, and transcript."""
     job_path = _validate_job_path(Path(job_dir))
+    with nullcontext() if dry_run else job_lock(job_path):
+        _final_only_cleanup(job_path, yes=yes, dry_run=dry_run)
+
+
+def _final_only_cleanup(job_path: Path, *, yes: bool, dry_run: bool) -> None:
     if _already_compact(job_path):
         console.print("[green]Job is already reduced to the three final files.[/green]")
         return

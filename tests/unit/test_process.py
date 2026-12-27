@@ -14,7 +14,8 @@ from meeting_notes.audio.inspect import MediaInfo
 from meeting_notes.cli import app
 from meeting_notes.config import MeetingNotesConfig, save_config
 from meeting_notes.errors import JobError
-from meeting_notes.jobs import job_lock, load_manifest, make_job_slug
+from meeting_notes.jobs import job_lock, load_manifest, make_job_slug, save_manifest
+from meeting_notes.summarization.adapters import SummaryResult
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -156,6 +157,96 @@ def test_force_invalidation_and_missing_output(recording: Path, backend: Mock) -
     _run(recording, "--profile", str(profile))
     assert backend.transcribe.call_count == 5
     assert load_manifest(job)["stages"]["prepare"] == before["prepare"]
+
+
+@pytest.mark.parametrize(
+    ("artifact", "stage", "calls"),
+    [
+        ("audio/normalized.wav", "prepare", 2),
+        ("asr/transcript.raw.json", "transcribe", 2),
+        ("transcript/transcript.merged.json", "merge", 1),
+    ],
+)
+def test_resume_repairs_same_size_corruption(
+    recording: Path, backend: Mock, artifact: str, stage: str, calls: int
+) -> None:
+    _run(recording)
+    path = _job(recording) / artifact
+    original = path.read_bytes()
+    damaged = b"!" + original[1:]
+    path.write_bytes(damaged)
+    preview = _run(recording, "--dry-run")
+    assert f"Run {stage}: checksum mismatch" in preview
+    if stage != "prepare":
+        assert "Reuse prepare: inputs and checksums match" in preview
+    if stage != "merge":
+        assert f"Run merge: rerunning after {stage}" in preview
+        assert "checksum mismatch" in _run(recording, "--from", "merge", success=False)
+    assert path.read_bytes() == damaged
+    _run(recording)
+    assert path.read_bytes() == original
+    assert backend.transcribe.call_count == calls
+    assert "up to date" in _run(recording)
+
+
+def test_subtitle_only_export_still_supports_resume(recording: Path, backend: Mock) -> None:
+    profile = recording.parent / "subtitles.yaml"
+    profile.write_text("asr: {output_formats: [srt]}", encoding="utf-8")
+    args = ("--profile", str(profile))
+    _run(recording, *args)
+    job = _job(recording)
+    assert (job / "transcript/transcript.merged.json").is_file()
+    assert "requested by --force-stage" in _run(
+        recording, *args, "--dry-run", "--force-stage", "merge"
+    )
+    (job / "asr/transcript.srt").unlink()
+    assert "missing output: transcript.srt" in _run(recording, *args, "--dry-run")
+    _run(recording, *args)
+    assert (job / "asr/transcript.srt").is_file()
+    assert backend.transcribe.call_count == 2
+
+
+def test_legacy_checkpoints_require_explicit_trust(recording: Path, backend: Mock) -> None:
+    _run(recording)
+    job = _job(recording)
+    manifest = load_manifest(job)
+    for stage in manifest["stages"].values():
+        stage.pop("output_sha256", None)
+    save_manifest(job, manifest)
+    assert "no verified checkpoint" in _run(recording, "--dry-run")
+    assert "legacy outputs trusted" in _run(recording, "--from", "merge")
+    assert backend.transcribe.call_count == 1
+
+
+def test_repair_publication_without_repeating_summary(
+    recording: Path, backend: Mock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    profile = recording.parent / "publish.yaml"
+    profile.write_text("summarization: {enabled: true}", encoding="utf-8")
+    generate = Mock(
+        return_value=SummaryResult(
+            backend="codex", data={"title": "Budget", "short_title": "budget"}
+        )
+    )
+    monkeypatch.setattr(pipeline, "_generate_summary_result", generate)
+    monkeypatch.setattr(pipeline, "check_dependencies", lambda *args, **kwargs: None)
+    args = ("--profile", str(profile), "--finalize-names")
+    _run(recording, *args)
+    job = _job(recording)
+    first = load_manifest(job)["finalized"]
+    from pathlib import Path
+
+    published = next(Path(p) for p in first["managed_paths"] if p.endswith(".md"))
+    published.write_text("corrupt", encoding="utf-8")
+    assert "Run finalize: checksum mismatch" in _run(recording, *args, "--dry-run")
+    _run(recording, *args)
+    assert load_manifest(job)["finalized"]["generation_id"] != first["generation_id"]
+    (job / "output/summary.json").write_text("{}", encoding="utf-8")
+    assert "Run render: checksum mismatch" in _run(recording, *args, "--dry-run")
+    _run(recording, *args)
+    assert "budget" in (job / "output/summary.json").read_text(encoding="utf-8")
+    generate.assert_called_once()
+    backend.transcribe.assert_called_once()
 
 
 def test_busy_job_and_preflight_failure_leave_no_recording(

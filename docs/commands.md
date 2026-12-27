@@ -32,11 +32,15 @@ uv run meeting-notes process "$recording" --force-stage summarize
 ```
 
 By default `project.resume` controls reuse. Each completed stage gets a
-checkpoint. A changed input, missing required output, or interrupted stage
-restarts processing there and invalidates later stages. For example, a new
-summary prompt does not require new transcription. Jobs from before 0.1.3
-lack checkpoints: ordinary resume rebuilds them. Use `--from` to explicitly
-trust earlier completed stages with existing outputs.
+checkpoint. `--dry-run` lists each enabled stage with a reason for running
+or reusing it. Resume reads the saved outputs to verify SHA-256 checksums,
+so previewing long recordings may take time. Changed settings, a missing or
+damaged output, or an interrupted stage restart work at that stage. For
+example, a damaged minutes export does not require new transcription.
+
+Jobs from before 0.1.4 lack output checksums. Ordinary resume rebuilds those
+stages once. Use `--from` only if you trust the earlier completed outputs.
+It cannot bypass a known checksum mismatch.
 
 Use either `--from` or `--force-stage`, not both. The order is `prepare`,
 `transcribe`, optional `diarize`, `merge`, then `summarize`, `render` and
@@ -45,8 +49,10 @@ is disabled, select a different stage or change the configuration first.
 
 A new job gets a numbered suffix if the original directory exists. `--resume`
 targets the original directory, not a numbered copy. Concurrent processing
-of the same recording in the same data directory fails immediately; wait
-for the first writer to finish. Lock files under `meetings/.locks/` can
+of the same recording in the same data directory fails immediately.
+`speakers apply`, `clarify apply` and `clean` share this lock, including
+for numbered copies. Wait for the first writer to finish before retrying.
+Lock files under `meetings/.locks/` can
 remain after exit and do not indicate an active process.
 
 Before copying or normalizing, the command checks the dependencies needed

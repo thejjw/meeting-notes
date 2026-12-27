@@ -11,7 +11,7 @@ from rich.console import Console
 
 from meeting_notes import __version__
 from meeting_notes.artifacts import WHISPER_CPP_VERSION
-from meeting_notes.errors import ConfigurationError
+from meeting_notes.errors import ConfigurationError, JobError
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -653,7 +653,7 @@ def speakers_apply(
             local_only,
             without_diarization,
         )
-    except SpeakerMapError as error:
+    except (SpeakerMapError, JobError) as error:
         console.print(f"[red]Speaker apply failed:[/red] {error}")
         raise typer.Exit(1) from error
 
@@ -698,7 +698,7 @@ def clarify_apply(
 
     try:
         command_apply(job_dir, answers, config_path, local_only)
-    except ClarificationError as error:
+    except (ClarificationError, JobError) as error:
         console.print(f"[red]Clarify apply failed:[/red] {error}")
         raise typer.Exit(1) from error
 
@@ -792,11 +792,11 @@ def clean(
     if dry_run and not final_only:
         console.print("[red]--dry-run requires --final-only.[/red]")
         raise typer.Exit(2)
-    if final_only:
-        try:
+    try:
+        if final_only:
             run_final_only_cleanup(job_dir, yes=yes, dry_run=dry_run)
-        except CleanupError as error:
-            console.print(f"[red]{error}[/red]")
-            raise typer.Exit(1) from error
-        return
-    run_clean(job_dir=job_dir, stage=stage, yes=yes)
+        else:
+            run_clean(job_dir=job_dir, stage=stage, yes=yes)
+    except (CleanupError, JobError) as error:
+        console.print(f"[red]{error}[/red]")
+        raise typer.Exit(1) from error

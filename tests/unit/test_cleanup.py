@@ -10,6 +10,9 @@ from typer.testing import CliRunner
 
 from meeting_notes.cleanup import CleanupError, resolve_final_deliverables, run_final_only_cleanup
 from meeting_notes.cli import app
+from meeting_notes.errors import JobError
+from meeting_notes.jobs import job_lock
+from meeting_notes.pipeline import run_clean
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -83,6 +86,22 @@ def test_resolve_uses_newest_active_publication(tmp_path: Path) -> None:
     assert selected.recording.name == "clarified.m4a"
     assert selected.minutes.name == "clarified_meeting-notes.md"
     assert selected.transcript.name == "clarified_transcript.md"
+
+
+@pytest.mark.parametrize("options", [[], ["--stage", "output"], ["--final-only"]])
+def test_locked_cleanup_preserves_job(tmp_path: Path, options: list[str]) -> None:
+    job = _job(tmp_path)
+    before = {p: p.read_bytes() for p in job.rglob("*") if p.is_file()}
+    with job_lock(job):
+        with pytest.raises(JobError, match="already locked"):
+            if options == ["--final-only"]:
+                run_final_only_cleanup(str(job), yes=True)
+            else:
+                run_clean(job_dir=str(job), stage="output" if options else None, yes=True)
+        result = runner.invoke(app, ["clean", str(job), "--yes", *options])
+    assert result.exit_code == 1
+    assert "already locked" in result.output
+    assert {p: p.read_bytes() for p in job.rglob("*") if p.is_file()} == before
 
 
 def test_final_only_leaves_exactly_three_flat_files(tmp_path: Path) -> None:

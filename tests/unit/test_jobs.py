@@ -94,6 +94,14 @@ class TestJobDirectory:
             assert create_job_dir(tmp_path, "review", resume=False) == expected
         assert job_path(tmp_path, "review", resume=True) == base
 
+    def test_fresh_run_shares_recording_lock(self, tmp_path: Path) -> None:
+        slug = make_job_slug(tmp_path / "meeting.m4a")
+        canonical = create_job_dir(tmp_path, slug)
+        with job_lock(canonical):
+            fresh = create_job_dir(tmp_path, slug, resume=False)
+            with pytest.raises(JobError, match="already locked"), job_lock(fresh):
+                pytest.fail("A fresh run must not admit a concurrent writer")
+
     def test_job_lock_conflict_and_release(self, tmp_path: Path) -> None:
         job = tmp_path / "meetings" / "review"
         with job_lock(job):

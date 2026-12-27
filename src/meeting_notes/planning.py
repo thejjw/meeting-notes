@@ -6,7 +6,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from meeting_notes.errors import JobError
-from meeting_notes.jobs import compute_stage_fingerprint, file_sha256, stage_is_stale
+from meeting_notes.jobs import compute_stage_fingerprint, file_sha256
+from meeting_notes.summary_resources import summary_paths
 
 if TYPE_CHECKING:
     from meeting_notes.config import MeetingNotesConfig
@@ -58,13 +59,11 @@ def _inputs(
     }
     summary = config.summarization
     if summary.enabled:
-        local = summary.backend == "lemonade"
+        prompt, schema = summary_paths(summary)
         inputs["summarize"] = {
             "options": summary.model_dump(),
-            "prompt": _file_identity(
-                summary.lemonade.prompt_path if local else summary.prompt_path
-            ),
-            "schema": None if local else _file_identity(summary.output_schema_path),
+            "prompt": _file_identity(prompt),
+            "schema": _file_identity(schema) if schema else None,
         }
         inputs["render"] = config.render.model_dump()
         if config.naming.enabled and config.naming.finalize_after_summary:
@@ -78,31 +77,81 @@ def _inputs(
     return inputs
 
 
-def _outputs_exist(job: Path, stage: str, manifest: dict[str, Any]) -> bool:
+def _outputs(job: Path, stage: str, manifest: dict[str, Any]) -> list[Path]:
     if stage == "finalize":
         publication = manifest.get("finalized", {})
-        paths: list[str] = publication.get("managed_paths", [])
-        return (
-            bool(paths)
-            and all(Path(p).is_file() for p in paths)
-            and all(Path(p).is_file() for p in publication.get("external_paths", []))
-        )
-    if stage == "summarize":
-        provider = manifest["stages"][stage].get("provider", {})
-        name = "summary.md" if provider.get("output_format") == "markdown" else "summary.json"
-        artifact = job / "summary" / name
-    else:
-        artifact = (
-            job
-            / {
-                "prepare": "audio/normalized.wav",
-                "transcribe": "asr/transcript.raw.json",
-                "diarize": "diarization/diarization.json",
-                "merge": "transcript/transcript.merged.json",
-                "render": "output/minutes.md",
-            }[stage]
-        )
-    return artifact.is_file() and artifact.stat().st_size > 0
+        managed: list[str] = publication.get("managed_paths", [])
+        external: list[str] = publication.get("external_paths", [])
+        return [Path(p) for p in managed + external] if managed else []
+    if stage == "transcribe":
+        names: list[str] = manifest["stages"][stage].get("outputs", ["transcript.raw.json"])
+        return [job / "asr" / name for name in names]
+    if stage in {"summarize", "render"}:
+        provider = manifest["stages"].get("summarize", {}).get("provider", {})
+        markdown = provider.get("output_format") == "markdown"
+        if stage == "summarize":
+            return [job / "summary" / ("summary.md" if markdown else "summary.json")]
+        paths = [job / "output/minutes.md"]
+        if not markdown:
+            paths.append(job / "output/summary.json")
+        return paths
+    return [
+        job
+        / {
+            "prepare": "audio/normalized.wav",
+            "diarize": "diarization/diarization.json",
+            "merge": "transcript/transcript.merged.json",
+        }[stage]
+    ]
+
+
+def checkpoint_outputs(job: Path, stage: str, manifest: dict[str, Any]) -> None:
+    """Bind the completed stage to its actual artifacts, including published copies."""
+    paths = _outputs(job, stage, manifest)
+    if not paths:
+        raise JobError(f"No outputs for {stage}.")
+    manifest["stages"][stage]["output_sha256"] = [file_sha256(path) for path in paths]
+
+
+def refresh_review_outputs(
+    job: Path, manifest: dict[str, Any], *, transcript_changed: bool = False
+) -> None:
+    """Keep deliberate review edits distinct from damaged pipeline artifacts."""
+    for stage in ("merge", "summarize", "render"):
+        if stage == "merge" and not transcript_changed:
+            continue
+        record = manifest.get("stages", {}).get(stage, {})
+        if record.get("status") == "completed" and record.get("output_sha256"):
+            checkpoint_outputs(job, stage, manifest)
+
+
+def _stale_reason(
+    job: Path, stage: str, manifest: dict[str, Any], fingerprint: str, *, trust_legacy: bool
+) -> str | None:
+    previous = manifest.get("stages", {}).get(stage, {})
+    if not previous:
+        return "not run yet"
+    if previous.get("status") != "completed":
+        return f"previous status: {previous.get('status', 'unknown')}"
+    saved = previous.get("config_fingerprint")
+    if saved and saved != fingerprint:
+        return "inputs or settings changed"
+    paths = _outputs(job, stage, manifest)
+    if not paths:
+        return "missing outputs"
+    digests: list[str] = previous.get("output_sha256", [])
+    if digests and len(paths) != len(digests):
+        return "output list changed"
+    for index, path in enumerate(paths):
+        if not path.is_file():
+            return f"missing output: {path.name}"
+        if digests and file_sha256(path) != digests[index]:
+            return f"checksum mismatch: {path.name}"
+        if not digests and not path.stat().st_size:
+            return f"empty output: {path.name}"
+    if not trust_legacy and (not saved or not digests):
+        return "no verified checkpoint"
+    return None
 
 
 def plan_stages(
@@ -115,8 +164,8 @@ def plan_stages(
     from_stage: str | None,
     force_stage: str | None,
     copy_to_input: bool,
-) -> dict[str, str]:
-    """Return the ordered suffix to run, paired with chained input fingerprints."""
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Return pending fingerprints and an explanation for each enabled stage."""
     inputs = _inputs(config, job, source, copy_to_input)
     if from_stage is not None and force_stage is not None:
         raise JobError("Use either --from or --force-stage, not both.")
@@ -127,19 +176,32 @@ def plan_stages(
             )
 
     pending: dict[str, str] = {}
+    reasons: dict[str, str] = {}
     fingerprint = source_hash
     for stage, settings in inputs.items():
         fingerprint = compute_stage_fingerprint(fingerprint, {stage: settings})
-        if not pending and stage not in (from_stage, force_stage):
-            previous = manifest.get("stages", {}).get(stage, {})
-            current = not stage_is_stale(manifest, stage, fingerprint)
-            # Explicit restarts can use completed jobs predating stage fingerprints.
-            legacy = from_stage and not previous.get("config_fingerprint")
-            if (current or (legacy and previous.get("status") == "completed")) and _outputs_exist(
-                job, stage, manifest
-            ):
+        if stage == from_stage:
+            reason = "requested by --from"
+        elif stage == force_stage:
+            reason = "requested by --force-stage"
+        elif pending:
+            reason = f"rerunning after {next(iter(pending))}"
+        else:
+            reason = _stale_reason(
+                job, stage, manifest, fingerprint, trust_legacy=from_stage is not None
+            )
+            if reason is None:
+                previous = manifest["stages"][stage]
+                reasons[stage] = (
+                    "inputs and checksums match"
+                    if previous.get("output_sha256") and previous.get("config_fingerprint")
+                    else "legacy outputs trusted by --from"
+                )
                 continue
             if from_stage:
-                raise JobError(f"Cannot start at {from_stage}: rerun from {stage} first.")
+                raise JobError(
+                    f"Cannot start at {from_stage}: rerun from {stage} first ({reason})."
+                )
         pending[stage] = fingerprint
-    return pending
+        reasons[stage] = reason
+    return pending, reasons

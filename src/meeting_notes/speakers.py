@@ -16,11 +16,18 @@ import yaml
 from rich.console import Console
 
 from meeting_notes.config import MeetingNotesConfig, load_config
-from meeting_notes.jobs import atomic_write_text, file_sha256, load_manifest, save_manifest
+from meeting_notes.jobs import (
+    atomic_write_text,
+    file_sha256,
+    load_manifest,
+    locked_job,
+    save_manifest,
+)
 from meeting_notes.json_types import is_dict, is_list
 from meeting_notes.minutes.render import render_minutes
 from meeting_notes.naming import generate_filenames, resolve_date, sanitize_short_title
 from meeting_notes.pipeline import format_summary_transcript
+from meeting_notes.planning import refresh_review_outputs
 from meeting_notes.publication import (
     managed_files,
     publication_paths,
@@ -231,26 +238,13 @@ def _summarize(
             "short_title": "meeting",
             "participants": [{"name": name} for name in roster],
         }
-    backend = config.summarization.backend
-    if local_only and backend in {"codex", "codex_cli", "opencode", "mimo", "claude"}:
-        raise SpeakerMapError(
-            f"Summarization adapter '{backend}' is not allowed with --local-only."
-        )
-    from meeting_notes.summarization.adapters import (
-        configured_adapter_options,
-        get_adapter,
-    )
+    from meeting_notes.summary_resources import ProviderUnavailable, summary_provider
 
-    kwargs = configured_adapter_options(config.summarization)
-    adapter = get_adapter(backend, **kwargs)
-    if not adapter.is_available():
-        raise SpeakerMapError(f"Summarization adapter '{backend}' is not available.")
-    prompt_path = Path(config.summarization.prompt_path)
-    prompt = (
-        prompt_path.read_text(encoding="utf-8")
-        if prompt_path.exists()
-        else "Summarize this meeting."
-    )
+    backend = config.summarization.backend
+    try:
+        provider = summary_provider(config.summarization, local_only=local_only)
+    except (ProviderUnavailable, FileNotFoundError) as error:
+        raise SpeakerMapError(str(error)) from error
     if speaker_resolution == "disabled":
         speaker_context = (
             "Speaker diarization was intentionally disabled because its attribution was "
@@ -259,21 +253,10 @@ def _summarize(
         )
     else:
         speaker_context = f"Resolved participant roster: {', '.join(roster) or '(none)'}"
-    prompt = f"{speaker_context}\n\n{prompt}"
-    schema = (
-        Path(config.summarization.output_schema_path)
-        if config.summarization.output_schema_path
-        else None
-    )
-    summary = adapter.summarize(
+    summary = provider.summarize(
         format_summary_transcript(segments),
-        prompt=prompt,
-        schema_path=schema,
-        timeout_seconds=config.summarization.timeout_seconds,
-        metadata={
-            "language": config.summarization.language,
-            "speaker_resolution": speaker_resolution,
-        },
+        extra_context=speaker_context,
+        speaker_resolution=speaker_resolution,
     ).data
     if summary is None:
         raise SpeakerMapError(f"Summarization adapter '{backend}' returned no structured summary.")
@@ -368,6 +351,7 @@ def _speaker_apply_report_stages(
     }
 
 
+@locked_job
 def apply_speakers(
     job_dir: Path,
     map_path: Path | None,
@@ -577,6 +561,7 @@ def apply_speakers(
         "active_generation": generation_id,
         "generations": generations,
     }
+    refresh_review_outputs(job_dir, manifest)
     save_manifest(job_dir, manifest)
 
     residual: list[str] = []

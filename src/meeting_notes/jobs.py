@@ -10,7 +10,9 @@ import sys
 import tempfile
 from contextlib import contextmanager
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from functools import wraps
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, cast
 
 import structlog
 from pydantic import BaseModel
@@ -18,8 +20,7 @@ from pydantic import BaseModel
 from meeting_notes.errors import JobError
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
-    from pathlib import Path
+    from collections.abc import Callable, Generator
 
 log = structlog.get_logger()
 
@@ -99,7 +100,11 @@ def make_job_slug(source_path: Path, title_hint: str | None = None) -> str:
 @contextmanager
 def job_lock(job_dir: Path) -> Generator[None, None, None]:
     """Exclusively lock a job without creating it or waiting for another writer."""
-    path = job_dir.parent / ".locks" / f"{job_dir.name}.lock"
+    job_dir = job_dir.resolve()
+    # Fresh runs append a counter to the recording slug while process holds
+    # the unsuffixed lock. Review and cleanup must use that same lock.
+    name = re.sub(r"(?<=-[0-9a-f]{16})-(?:[2-9]|[1-9]\d+)$", "", job_dir.name)
+    path = job_dir.parent / ".locks" / f"{name}.lock"
     path.parent.mkdir(parents=True, exist_ok=True)
     # Never unlink the file: contenders must always lock the same underlying file.
     # Closing the handle releases the lock, including on process termination.
@@ -117,6 +122,18 @@ def job_lock(job_dir: Path) -> Generator[None, None, None]:
         except (BlockingIOError, PermissionError) as exc:
             raise JobError(f"Job is already locked: {job_dir}") from exc
         yield
+
+
+def locked_job[**P, R](operation: Callable[P, R]) -> Callable[P, R]:
+    """Serialize a writer whose first argument is named job_dir."""
+
+    @wraps(operation)
+    def locked(*args: P.args, **kwargs: P.kwargs) -> R:
+        job_dir = cast("str | Path", args[0] if args else kwargs["job_dir"])
+        with job_lock(Path(job_dir)):
+            return operation(*args, **kwargs)
+
+    return locked
 
 
 def job_path(data_dir: Path, slug: str, *, resume: bool) -> Path:

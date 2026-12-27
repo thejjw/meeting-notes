@@ -7,9 +7,12 @@ from pathlib import Path
 
 import pytest
 import yaml
+from typer.testing import CliRunner
 
+from meeting_notes.cli import app
 from meeting_notes.config import MeetingNotesConfig
-from meeting_notes.jobs import load_manifest, save_manifest
+from meeting_notes.errors import JobError
+from meeting_notes.jobs import job_lock, load_manifest, save_manifest
 from meeting_notes.speakers import (
     SpeakerMapError,
     _summarize,
@@ -75,6 +78,18 @@ def test_stale_and_unknown_maps_fail_with_remediation(tmp_path: Path) -> None:
     path.write_text("SPEAKER_99: Someone\n", encoding="utf-8")
     with pytest.raises(SpeakerMapError, match="Unknown speaker IDs"):
         load_mapping(job, path)
+
+
+def test_locked_speaker_apply_preserves_job(tmp_path: Path) -> None:
+    job = _job(tmp_path)
+    before = {p: p.read_bytes() for p in job.rglob("*") if p.is_file()}
+    with job_lock(job):
+        with pytest.raises(JobError, match="already locked"):
+            apply_speakers(job, None, MeetingNotesConfig(), without_diarization=True)
+        result = CliRunner().invoke(app, ["speakers", "apply", str(job), "--without-diarization"])
+    assert result.exit_code == 1
+    assert "already locked" in result.output
+    assert {p: p.read_bytes() for p in job.rglob("*") if p.is_file()} == before
 
 
 def test_apply_without_diarization_needs_no_map(tmp_path: Path) -> None:
@@ -169,7 +184,6 @@ def test_disabled_summary_prompt_and_identity_fields_are_enforced(
         summarization={
             "enabled": True,
             "backend": "none",
-            "prompt_path": "does-not-exist.md",
         }
     )
 
