@@ -52,7 +52,7 @@ uv run meeting-notes process "$recording" --profile safe-cpu --dry-run
 uv run meeting-notes process "$recording" --profile .\english.yaml --no-finalize-names
 ```
 
-Use a name from [config/profiles](../config/profiles) or a `.yaml` or `.yml`
+Use a [bundled profile](../src/meeting_notes/presets) or a `.yaml` or `.yml`
 file. A profile overlays the active configuration without changing it on
 disk. For example, `english.yaml` can contain only `asr: {language: en}`.
 Explicit CLI options take precedence over the profile. Unknown settings

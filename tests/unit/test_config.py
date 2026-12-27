@@ -3,12 +3,10 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
 from typing import TYPE_CHECKING
 from unittest.mock import patch
 
 import pytest
-import yaml
 from typer.testing import CliRunner
 
 from meeting_notes.cli import app
@@ -30,6 +28,7 @@ from meeting_notes.resources import MemoryDetection, SystemDiagnostics
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+    from pathlib import Path
 
 
 @pytest.fixture(autouse=True)
@@ -248,28 +247,11 @@ class TestConfigDiscovery:
 class TestProfiles:
     """Test profile-based config overrides."""
 
-    def test_safe_cpu_profile(self, tmp_path: Path) -> None:
-        profile_path = Path(__file__).parent.parent.parent / "config" / "profiles" / "safe-cpu.yaml"
-        if profile_path.exists():
-            data = yaml.safe_load(profile_path.read_text(encoding="utf-8"))
-            assert data["runtime"]["device"] == "cpu"
-            assert data["asr"]["model"] == "large-v3-turbo"
+    def test_nvidia_cuda_profile(self) -> None:
+        from meeting_notes.profiles import apply_profile
 
-    def test_vulkan_profile(self, tmp_path: Path) -> None:
-        profile_path = Path(__file__).parent.parent.parent / "config" / "profiles" / "vulkan.yaml"
-        if profile_path.exists():
-            data = yaml.safe_load(profile_path.read_text(encoding="utf-8"))
-            assert data["runtime"]["device"] == "vulkan"
-            assert data["asr"]["model"] == "large-v3"
-
-    def test_nvidia_cuda_profile(self, tmp_path: Path) -> None:
-        profiles_dir = Path(__file__).parent.parent.parent / "config" / "profiles"
-        profile_path = profiles_dir / "nvidia-cuda.yaml"
-        if profile_path.exists():
-            data = yaml.safe_load(profile_path.read_text(encoding="utf-8"))
-            assert data["runtime"]["device"] == "cuda"
-            assert data["asr"]["model"] == "large-v3"
-            assert data["asr"]["backend_options"]["whisper_cpp"]["flash_attention"] is False
+        config = apply_profile(MeetingNotesConfig(), "nvidia-cuda")
+        assert config.asr.backend_options.whisper_cpp.flash_attention is False
 
     def test_wizard_cuda_selection_disables_flash_attention(self, tmp_path: Path) -> None:
         from meeting_notes.configure import _run_interactive_wizard

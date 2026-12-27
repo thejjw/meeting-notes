@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from importlib.resources import files
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import yaml
 from pydantic import BaseModel
@@ -11,18 +12,21 @@ from pydantic import BaseModel
 from meeting_notes.config import ASRBackendOptions, MeetingNotesConfig, RuntimeConfig
 from meeting_notes.errors import ConfigurationError
 
+if TYPE_CHECKING:
+    from importlib.resources.abc import Traversable
 
-def _profile_path(profile: str) -> Path:
+
+def _profile_path(profile: str) -> Traversable:
     path = Path(profile)
     if path.suffix.lower() in {".yaml", ".yml"}:
         return path.expanduser()
 
-    for root in (Path(__file__).resolve().parents[2], Path.cwd()):
-        candidate = root / "config" / "profiles" / f"{profile}.yaml"
-        if profile and path.name == profile and candidate.is_file():
+    if profile and path.name == profile:
+        candidate = files("meeting_notes").joinpath("presets", f"{profile}.yaml")
+        if candidate.is_file():
             return candidate
     raise ConfigurationError(
-        f"Unknown profile {profile!r}. Choose a name from config/profiles "
+        f"Unknown profile {profile!r}. Choose a bundled profile "
         "(for example, safe-cpu) or supply a .yaml or .yml file path."
     )
 
