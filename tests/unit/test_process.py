@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING
 from unittest.mock import Mock
 
@@ -246,6 +247,105 @@ def test_repair_publication_without_repeating_summary(
     _run(recording, *args)
     assert "budget" in (job / "output/summary.json").read_text(encoding="utf-8")
     generate.assert_called_once()
+    backend.transcribe.assert_called_once()
+
+
+def test_dry_run_json_and_verbose_streams(recording: Path) -> None:
+    runner = CliRunner()
+    args = ["process", str(recording), "--json"]
+    invalid = runner.invoke(app, args)
+    assert invalid.exit_code == 2 and "--dry-run" in invalid.stderr
+    assert not invalid.stdout
+    result = runner.invoke(app, [*args, "--dry-run", "-v"])
+    payload = json.loads(result.stdout)
+    assert payload["job_dir"] == str(_job(recording))
+    assert payload["copy_source"] is True
+    assert [s["stage"] for s in payload["stages"]] == ["prepare", "transcribe", "merge"]
+    assert all(s["action"] == "run" and s["reason"] for s in payload["stages"])
+    assert "Config:" in result.stderr and "Backend:" in result.stderr
+    assert not _job(recording).parent.exists()
+
+
+def test_cache_hit_repairs_stored_recording_only(recording: Path, backend: Mock) -> None:
+    _run(recording)
+    copy = _job(recording) / "source" / recording.name
+    copy.write_bytes(b"damaged!!")
+    preview = json.loads(_run(recording, "--dry-run", "--json"))
+    assert preview["copy_source"] is True
+    assert all(s["action"] == "reuse" for s in preview["stages"])
+    assert copy.read_bytes() == b"damaged!!"
+    _run(recording)
+    assert copy.read_bytes() == recording.read_bytes()
+    copy.unlink()
+    _run(recording)
+    assert copy.read_bytes() == recording.read_bytes()
+    backend.transcribe.assert_called_once()
+
+
+def test_jobs_retry_numbered_failure_and_inspect_status(recording: Path, backend: Mock) -> None:
+    runner = CliRunner()
+    assert json.loads(runner.invoke(app, ["jobs", "list", "--json"]).stdout) == []
+    _run(recording)
+    original = _job(recording)
+    checkpoint = (original / "manifest.json").read_bytes()
+    backend.transcribe.side_effect = RuntimeError("backend stopped")
+    message = _run(recording, "--no-resume", "--verbose", success=False)
+    assert "jobs retry" in message and "RuntimeError during transcribe" in message
+    numbered = original.with_name(original.name + "-2")
+    rows = json.loads(runner.invoke(app, ["jobs", "list", "--json"]).stdout)
+    assert {row["job_dir"]: row["status"] for row in rows} == {
+        str(original): "completed",
+        str(numbered): "failed",
+    }
+    status = ["jobs", "status", str(numbered), "--json"]
+    assert json.loads(runner.invoke(app, status).stdout)["stages"]["transcribe"] == "failed"
+    retry = ["jobs", "retry", str(numbered)]
+    preview = runner.invoke(app, [*retry, "--dry-run", "--json"])
+    assert json.loads(preview.stdout)["stages"][0]["action"] == "reuse"
+    backend.transcribe.side_effect = None
+    result = runner.invoke(app, retry)
+    assert result.exit_code == 0, result.output
+    assert json.loads(runner.invoke(app, status).stdout)["status"] == "completed"
+    assert (original / "manifest.json").read_bytes() == checkpoint
+    assert backend.transcribe.call_count == 3
+
+
+def test_retry_refuses_changed_source_and_uses_verified_backup(
+    recording: Path, backend: Mock
+) -> None:
+    _run(recording)
+    job = _job(recording)
+    args = ["jobs", "retry", str(job)]
+    runner = CliRunner()
+    recording.write_bytes(b"different")
+    refused = runner.invoke(app, args)
+    assert refused.exit_code == 1 and "does not match" in refused.stderr
+    recording.unlink()
+    (job / "transcript/transcript.merged.json").unlink()
+    result = runner.invoke(app, args)
+    assert result.exit_code == 0, result.output
+    assert (job / "transcript/transcript.merged.json").is_file()
+    assert load_manifest(job)["source"]["original_path"] == str(recording)
+    (job / "source" / recording.name).unlink()
+    assert runner.invoke(app, args).exit_code == 1
+    backend.transcribe.assert_called_once()
+
+
+def test_jobs_report_invalid_manifest_without_hiding_good_jobs(
+    recording: Path, backend: Mock
+) -> None:
+    _run(recording)
+    job = _job(recording)
+    broken = job.parent / "broken"
+    broken.mkdir()
+    (broken / "manifest.json").write_text("{", encoding="utf-8")
+    runner = CliRunner()
+    result = runner.invoke(app, ["jobs", "list", "--json"])
+    assert {row["status"] for row in json.loads(result.stdout)} == {"unreadable", "completed"}
+    assert "Unreadable manifest" in result.stderr
+    for command in ("status", "retry"):
+        result = runner.invoke(app, ["jobs", command, str(broken)])
+        assert result.exit_code == 1 and "Unreadable manifest" in result.stderr
     backend.transcribe.assert_called_once()
 
 

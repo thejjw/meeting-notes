@@ -15,6 +15,10 @@ if TYPE_CHECKING:
 STAGES = ("prepare", "transcribe", "diarize", "merge", "summarize", "render", "finalize")
 
 
+class StageSelectionError(JobError):
+    """An invalid command-line combination rather than a processing failure."""
+
+
 def _file_identity(path: str | Path | None, *, large: bool = False) -> str:
     if not path or not (file := Path(path)).is_file():
         return ""
@@ -168,10 +172,10 @@ def plan_stages(
     """Return pending fingerprints and an explanation for each enabled stage."""
     inputs = _inputs(config, job, source, copy_to_input)
     if from_stage is not None and force_stage is not None:
-        raise JobError("Use either --from or --force-stage, not both.")
+        raise StageSelectionError("Use either --from or --force-stage, not both.")
     for flag, name in (("--from", from_stage), ("--force-stage", force_stage)):
         if name is not None and name not in inputs:
-            raise JobError(
+            raise StageSelectionError(
                 f"Invalid or disabled {flag} stage '{name}'. Choose: {', '.join(inputs)}"
             )
 

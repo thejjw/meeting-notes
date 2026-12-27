@@ -40,6 +40,7 @@ from meeting_notes.errors import (
     DependencyMissingError,
     DiarizationUnavailableError,
     JobError,
+    MeetingNotesError,
     StageCancelledError,
 )
 from meeting_notes.jobs import (
@@ -47,13 +48,12 @@ from meeting_notes.jobs import (
     job_lock,
     job_path,
     load_manifest,
-    locked_job,
     make_job_slug,
     save_manifest,
     update_stage_status,
 )
 from meeting_notes.json_types import is_dict, is_list
-from meeting_notes.planning import STAGES, checkpoint_outputs, plan_stages
+from meeting_notes.planning import STAGES, StageSelectionError, checkpoint_outputs, plan_stages
 from meeting_notes.preflight import check_dependencies, check_disk_space
 from meeting_notes.profiles import apply_profile
 from meeting_notes.publication import (
@@ -61,6 +61,12 @@ from meeting_notes.publication import (
     publication_paths,
     render_transcript_variants,
     write_run_report,
+)
+from meeting_notes.recording_files import (
+    copy_recording,
+    export_generation,
+    recording_needs_copy,
+    verify_recording,
 )
 from meeting_notes.storage import project_cache_root
 from meeting_notes.timing import (
@@ -289,8 +295,14 @@ def run_pipeline(
     num_speakers: int | None = None,
     min_speakers: int | None = None,
     max_speakers: int | None = None,
+    *,
+    output_json: bool = False,
+    verbose: bool = False,
+    retry_dir: Path | None = None,
 ) -> None:
     """Process an audio/video file into meeting notes."""
+    if output_json and not dry_run:
+        raise typer.BadParameter("--json requires --dry-run")
     pipeline_started = time.monotonic()
     config = _load_or_fail(config_path)
     if profile is not None:
@@ -317,12 +329,40 @@ def run_pipeline(
     data_dir = Path(config.project.data_dir)
     try:
         slug = make_job_slug(source)
-        canonical = job_path(data_dir, slug, resume=True)
+        source_hash = slug.rsplit("-", 1)[1]
+        canonical = retry_dir or job_path(data_dir, slug, resume=True)
+        if retry_dir and retry_dir.parent != (data_dir / "meetings").resolve():
+            raise JobError("Job is outside the configured meetings directory. Check --config.")
         # Serialize fresh-job allocation with resumptions of the same recording.
         with nullcontext() if dry_run else job_lock(canonical):
-            job_dir = job_path(data_dir, slug, resume=config.project.resume)
-            manifest = load_manifest(job_dir)
-            source_hash = slug.rsplit("-", 1)[1]
+            job_dir = retry_dir or job_path(data_dir, slug, resume=config.project.resume)
+            if verbose:
+                typer.echo(f"Config: {_active_config_path(config_path)}", err=True)
+                typer.echo(f"Job: {job_dir.resolve()}\\nRecording hash: {source_hash}", err=True)
+                typer.echo(
+                    f"Backend: {config.runtime.asr_backend} ({config.runtime.device})", err=True
+                )
+            manifest = load_manifest(job_dir, required=retry_dir is not None)
+            if retry_dir:
+                # A retry must not relax an earlier privacy restriction.
+                local_only = local_only or bool(manifest.get("local_only"))
+                saved = manifest["source"]
+                if (
+                    saved.get("hash") != source_hash
+                    or saved.get("original_filename") != source.name
+                ):
+                    raise JobError(
+                        "Recording does not match this job. Restore it or run 'process FILE'."
+                    )
+                if (
+                    source.parent == job_dir / "source"
+                    and config.naming.recording_mode == "in_place"
+                ):
+                    raise JobError("Restore the original recording before using in-place naming.")
+            stored = job_dir / "source" / source.name
+            repair = config.project.copy_source_into_job and recording_needs_copy(
+                source, stored, source_hash
+            )
             plan, reasons = plan_stages(
                 config,
                 job_dir,
@@ -334,11 +374,37 @@ def run_pipeline(
                 copy_to_input=copy_to_input,
             )
             if dry_run:
-                _print_dry_run(config, source, job_dir, list(plan), reasons)
+                if output_json:
+                    import json
+
+                    payload = {
+                        "source": str(source.resolve()),
+                        "job_dir": str(job_dir.resolve()),
+                        "copy_source": repair,
+                        "stages": [
+                            {
+                                "stage": name,
+                                "action": "run" if name in plan else "reuse",
+                                "reason": reason,
+                            }
+                            for name, reason in reasons.items()
+                        ],
+                    }
+                    typer.echo(json.dumps(payload, ensure_ascii=False))
+                else:
+                    _print_dry_run(config, source, job_dir, list(plan), reasons)
+                    if repair:
+                        console.print("  Copy or repair the stored recording.")
                 return
             if plan and manifest["stages"]:
                 _print_decisions(list(plan), reasons)
             if not plan:
+                if repair:
+                    check_disk_space(
+                        config, source, job_dir, ["source"], duration_seconds=0, replace_source=True
+                    )
+                    copy_recording(source, stored, source_hash)
+                    console.print("Restored verified recording copy.")
                 console.print("All stages are up to date.")
                 console.print(f"  Job: {job_dir}")
                 return
@@ -353,9 +419,15 @@ def run_pipeline(
                 pipeline_started,
                 local_only=local_only,
                 copy_to_input=copy_to_input,
+                repair=repair,
+                verbose=verbose,
             )
-    except (JobError, OSError, RuntimeError, ValueError) as exc:
-        typer.echo(str(exc), err=True)
+    except typer.Exit:
+        raise
+    except StageSelectionError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    except (MeetingNotesError, OSError, RuntimeError, ValueError) as exc:
+        typer.echo(f"{type(exc).__name__}: {exc}" if verbose else str(exc), err=True)
         raise typer.Exit(1) from exc
 
 
@@ -371,6 +443,8 @@ def _execute_plan(
     *,
     local_only: bool,
     copy_to_input: bool,
+    repair: bool,
+    verbose: bool,
 ) -> None:
     """Preflight only the pending work, then checkpoint each stage under the job lock."""
     stages = list(plan)
@@ -386,21 +460,24 @@ def _execute_plan(
         )
     duration = info.duration_seconds if info else manifest["source"].get("duration_seconds", 0.0)
     check_disk_space(
-        config, source, job_dir, stages, duration_seconds=duration, copy_to_input=copy_to_input
+        config,
+        source,
+        job_dir,
+        stages,
+        duration_seconds=duration,
+        copy_to_input=copy_to_input,
+        replace_source=repair,
     )
     create_job_dir(Path(config.project.data_dir), job_dir.name)
     run_id = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
     run_started_at = datetime.now(UTC).isoformat()
-    if config.project.copy_source_into_job:
-        source_in_job = job_dir / "source" / source.name
-        if not source_in_job.exists():
-            temporary = source_in_job.with_name(f".{run_id}.tmp")
-            try:
-                shutil.copy2(source, temporary)
-                os.replace(temporary, source_in_job)
-            finally:
-                temporary.unlink(missing_ok=True)
-    manifest["source"].update(original_path=str(source), original_filename=source.name)
+    stored = job_dir / "source" / source.name
+    if repair:
+        copy_recording(source, stored, source_hash)
+    if source.absolute() != stored.absolute():
+        manifest["source"]["original_path"] = str(source.absolute())
+    manifest["source"].update(original_filename=source.name, hash=source_hash)
+    manifest["local_only"] = local_only
     _invalidate_from(manifest, stages[0])
     save_manifest(job_dir, manifest)
     total = len(stages)
@@ -414,6 +491,7 @@ def _execute_plan(
             try:
                 if stage == "prepare":
                     manifest = _run_prepare(source, job_dir, manifest, config, info=info)
+                    manifest["source"]["hash"] = source_hash
                     _print_time_estimate(config, manifest, stages, job_dir)
                 elif stage == "transcribe":
                     manifest = _run_transcribe(job_dir, manifest, config)
@@ -472,7 +550,14 @@ def _execute_plan(
                         config=config,
                         error=e,
                     )
-                console.print(f"\n[red]Stage '{stage}' failed:[/red] {e}")
+                typer.echo(f"Stage '{stage}' failed: {e}", err=True)
+                if verbose:
+                    typer.echo(f"{type(e).__name__} during {stage}; run ID: {run_id}", err=True)
+                typer.echo(
+                    f'Retry: meeting-notes jobs retry "{job_dir.resolve()}" '
+                    f'--config "{_active_config_path(config_path)}"',
+                    err=True,
+                )
                 _print_pipeline_timing("failed", time.monotonic() - pipeline_started, manifest)
                 raise typer.Exit(1) from e
             progress.update(task, completed=True, description=f"[{i + 1}/{total}] {stage} done")
@@ -1461,6 +1546,9 @@ def _run_finalize(
                 manifest["source"]["finalized_path"] = str(new_path)
             else:
                 shutil.copy2(source_in_job, layout["recording"])
+                expected = manifest["source"].get("hash")
+                if expected:
+                    verify_recording(layout["recording"], expected)
                 console.print(f"  Copied: -> {layout['recording'].name}")
 
         minutes_src = job_dir / "output" / "minutes.md"
@@ -1502,13 +1590,9 @@ def _run_finalize(
         external_paths: list[str] = []
 
         if copy_to_input and source.exists():
-            for published in (path for path in generation.rglob("*") if path.is_file()):
-                relative = published.relative_to(generation)
-                target = source.parent / relative
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(published, target)
-                external_paths.append(str(target))
-                console.print(f"  Copied to input dir: {relative}")
+            external_paths = export_generation(generation, source.parent)
+            for target in external_paths:
+                console.print(f"  Copied to input dir: {target}", markup=False)
 
         manifest["finalized"] = {
             "generation_id": run_id,
@@ -1770,28 +1854,3 @@ def run_benchmark(
     console.print("\n[green]Benchmark complete.[/green]")
     for fmt, path in output_paths.items():
         console.print(f"  {fmt}: {path}")
-
-
-@locked_job
-def run_clean(job_dir: str, stage: str | None = None, yes: bool = False) -> None:
-    """Clean job artifacts."""
-    import shutil
-
-    if not yes:
-        console.print(f"[yellow]This will delete artifacts in {job_dir}[/yellow]")
-        if not typer.confirm("Continue?"):
-            return
-
-    job_path = Path(job_dir)
-    if stage:
-        stage_dir = job_path / stage
-        if stage_dir.exists():
-            shutil.rmtree(stage_dir)
-            console.print(f"[green]Cleaned {stage}[/green]")
-    else:
-        # Clean everything except source
-        for d in ["asr", "diarization", "transcript", "summary", "output", "logs"]:
-            dir_path = job_path / d
-            if dir_path.exists():
-                shutil.rmtree(dir_path)
-        console.print("[green]Cleaned all artifacts[/green]")

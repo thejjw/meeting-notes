@@ -72,6 +72,18 @@ def test_initial_finalize_uses_nested_human_first_layout(tmp_path: Path) -> None
     assert all(Path(path).is_file() for path in result["finalized"]["external_paths"])
 
 
+def test_copy_to_input_keeps_prior_exports_and_tracks_new_names(tmp_path: Path) -> None:
+    job, source, manifest, config = _finalize_job(tmp_path)
+    prior = source.parent / "2026-07-25_demo_meeting-notes.md"
+    prior.write_text("edited notes", encoding="utf-8")
+    result = _run_finalize(job, manifest, config, source, copy_to_input=True)
+    assert prior.read_text(encoding="utf-8") == "edited notes"
+    exported = source.parent / "2026-07-25_demo_meeting-notes_02.md"
+    assert exported.read_text(encoding="utf-8") == "# Demo"
+    assert str(exported) in result["finalized"]["external_paths"]
+    assert str(prior) not in result["finalized"]["external_paths"]
+
+
 def test_local_markdown_finalize_uses_h1_and_omits_summary_json(tmp_path: Path) -> None:
     job, source, manifest, _ = _finalize_job(tmp_path)
     (job / "summary" / "summary.json").unlink()

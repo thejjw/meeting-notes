@@ -1,18 +1,24 @@
-"""Tests for safe final-only job cleanup."""
+"""Tests for safe artifact and final-only job cleanup."""
 
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from typing import TYPE_CHECKING
 
 import pytest
 from typer.testing import CliRunner
 
-from meeting_notes.cleanup import CleanupError, resolve_final_deliverables, run_final_only_cleanup
+from meeting_notes.cleanup import (
+    CleanupError,
+    resolve_final_deliverables,
+    run_artifact_cleanup,
+    run_final_only_cleanup,
+)
 from meeting_notes.cli import app
 from meeting_notes.errors import JobError
 from meeting_notes.jobs import job_lock
-from meeting_notes.pipeline import run_clean
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -42,6 +48,7 @@ def _job(tmp_path: Path) -> Path:
     (job / "audio" / "normalized.wav").write_bytes(b"derived")
     manifest = {
         "version": 1,
+        "stages": {},
         "source": {"original_filename": "original.m4a"},
         "finalized": {
             "generation_id": initial_id,
@@ -97,11 +104,154 @@ def test_locked_cleanup_preserves_job(tmp_path: Path, options: list[str]) -> Non
             if options == ["--final-only"]:
                 run_final_only_cleanup(str(job), yes=True)
             else:
-                run_clean(job_dir=str(job), stage="output" if options else None, yes=True)
+                run_artifact_cleanup(str(job), stage="output" if options else None, yes=True)
         result = runner.invoke(app, ["clean", str(job), "--yes", *options])
     assert result.exit_code == 1
     assert "already locked" in result.output
     assert {p: p.read_bytes() for p in job.rglob("*") if p.is_file()} == before
+
+
+@pytest.mark.parametrize(
+    "stage",
+    [
+        "", ".", "..", "../outside", r"..\outside", "output/../source", "output/",
+        r"output\finalized", "./output", "OUTPUT", "asr ", "source", "manifest.json",
+        ".locks", "speakers.yaml", "unknown", r"C:\outside", "/outside",
+    ],
+)
+def test_rejects_non_artifact_names_before_locking(tmp_path: Path, stage: str) -> None:
+    job = _job(tmp_path)
+    with pytest.raises(CleanupError, match="stage"):
+        run_artifact_cleanup(str(job), stage, yes=True)
+
+    assert (job / "source" / "original.m4a").read_bytes() == b"source-audio"
+    assert (job / "output").is_dir()
+    assert not (tmp_path / ".locks").exists()
+
+
+@pytest.mark.parametrize("options", [[], ["--dry-run"]])
+def test_cli_rejects_absolute_stage(tmp_path: Path, options: list[str]) -> None:
+    job = _job(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    marker = outside / "private.txt"
+    marker.write_bytes(b"private")
+    result = runner.invoke(app, ["clean", str(job), "--stage", str(outside), "--yes", *options])
+    assert result.exit_code == 1
+    assert "stage" in result.output.lower()
+    assert marker.read_bytes() == b"private"
+    assert not (tmp_path / ".locks").exists()
+
+
+@pytest.mark.parametrize("content", [None, b"{", b"\xff", b"[]", b"{}", b'{"version":1}'])
+def test_unrecognized_job_is_untouched(tmp_path: Path, content: bytes | None) -> None:
+    job = _job(tmp_path)
+    manifest = job / "manifest.json"
+    if content is None:
+        manifest.unlink()
+    else:
+        manifest.write_bytes(content)
+    with pytest.raises(CleanupError, match="manifest"):
+        run_artifact_cleanup(str(job), yes=True)
+    assert (job / "output").is_dir()
+    assert not (tmp_path / ".locks").exists()
+
+
+def _directory_link(link: Path, target: Path) -> None:
+    if sys.platform == "win32":
+        subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(link), str(target)], check=True, capture_output=True
+        )
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+
+@pytest.mark.parametrize("location", ["job", "output", "nested"])
+@pytest.mark.parametrize("options", [[], ["--final-only"]])
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_cleanup_refuses_linked_trees_before_preview_or_removal(
+    tmp_path: Path, location: str, options: list[str], dry_run: bool
+) -> None:
+    job = _job(tmp_path)
+    (job / "asr").mkdir()
+    early = job / "asr" / "raw.json"
+    early.write_bytes(b"raw")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    marker = outside / "unrelated-secret.txt"
+    marker.write_bytes(b"unrelated")
+    path = job
+    if location == "job":
+        path = tmp_path / "linked-job"
+        _directory_link(path, job)
+    elif location == "output":
+        (job / "output").rename(outside / "output")
+        _directory_link(job / "output", outside / "output")
+    else:
+        _directory_link(job / "output" / "nested", outside)
+
+    flags = ["--dry-run"] if dry_run else ["--yes"]
+    result = runner.invoke(app, ["clean", str(path), *options, *flags])
+    assert result.exit_code == 1
+    assert "junction" in result.output
+    assert marker.name not in result.output
+    assert early.read_bytes() == b"raw"
+    assert marker.read_bytes() == b"unrelated"
+    assert not (tmp_path / ".locks").exists()
+
+
+@pytest.mark.parametrize("options", [[], ["--stage", "asr"], ["--final-only"]])
+def test_cleanup_preview_lists_only_planned_files_without_writes(
+    tmp_path: Path, options: list[str]
+) -> None:
+    job = _job(tmp_path)
+    (job / "asr").mkdir()
+    (job / "asr" / "[raw].json").write_bytes(b"data")
+    before = {p: p.read_bytes() for p in job.rglob("*") if p.is_file()}
+
+    result = runner.invoke(app, ["clean", str(job), *options, "--dry-run"])
+    assert result.exit_code == 0
+    assert "Dry run only" in result.output
+    assert "[raw].json" in result.output
+    assert ("initial.m4a" in result.output) == ("--stage" not in options)
+    assert ("original.m4a" in result.output) == ("--final-only" in options)
+    assert {p: p.read_bytes() for p in job.rglob("*") if p.is_file()} == before
+    assert not (tmp_path / ".locks").exists()
+
+
+def test_artifact_cleanup_limits_deletions(tmp_path: Path) -> None:
+    job = _job(tmp_path)
+    (job / "logs").mkdir()
+    (job / "custom").mkdir()
+    manifest = (job / "manifest.json").read_bytes()
+    run_artifact_cleanup(str(job), stage="logs", yes=True)
+    assert not (job / "logs").exists()
+    assert (job / "output").is_dir()
+
+    run_artifact_cleanup(str(job), yes=True)
+    assert not (job / "output").exists()
+    assert (job / "audio" / "normalized.wav").read_bytes() == b"derived"
+    run_artifact_cleanup(str(job), stage="audio", yes=True)
+    assert not (job / "audio").exists()
+    assert (job / "custom").is_dir()
+    assert (job / "manifest.json").read_bytes() == manifest
+    assert (job / "source" / "original.m4a").read_bytes() == b"source-audio"
+
+
+def test_cleanup_does_not_delete_files_added_after_preview(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job = _job(tmp_path)
+    added = job / "output" / "new.txt"
+
+    def confirm(prompt: str) -> bool:
+        added.write_bytes(b"new")
+        return True
+
+    monkeypatch.setattr("meeting_notes.cleanup.typer.confirm", confirm)
+    with pytest.raises(CleanupError, match="changed"):
+        run_artifact_cleanup(str(job))
+    assert added.read_bytes() == b"new"
 
 
 def test_final_only_leaves_exactly_three_flat_files(tmp_path: Path) -> None:
@@ -221,13 +371,7 @@ def test_cli_validates_final_only_options(tmp_path: Path) -> None:
         app,
         ["clean", str(job), "--final-only", "--stage", "asr", "--yes"],
     )
-    unsupported_dry_run = runner.invoke(app, ["clean", str(job), "--dry-run"])
-    preview = runner.invoke(app, ["clean", str(job), "--final-only", "--dry-run"])
 
     assert conflict.exit_code == 2
     assert "mutually exclusive" in conflict.output
-    assert unsupported_dry_run.exit_code == 2
-    assert "requires --final-only" in unsupported_dry_run.output
-    assert preview.exit_code == 0
-    assert "Dry run only" in preview.output
     assert (job / "manifest.json").is_file()

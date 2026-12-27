@@ -12,6 +12,7 @@ from rich.console import Console
 from meeting_notes import __version__
 from meeting_notes.artifacts import WHISPER_CPP_VERSION
 from meeting_notes.errors import ConfigurationError, JobError
+from meeting_notes.job_management import app as jobs_app
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -22,6 +23,7 @@ app = typer.Typer(
     add_completion=False,
     rich_markup_mode="rich",
 )
+app.add_typer(jobs_app, name="jobs")
 console = Console(stderr=True)
 
 
@@ -438,6 +440,12 @@ def process(
     dry_run: Annotated[
         bool, typer.Option("--dry-run", help="Show plan without executing.")
     ] = False,
+    output_json: Annotated[
+        bool, typer.Option("--json", help="Write the dry-run plan as JSON to stdout.")
+    ] = False,
+    verbose: Annotated[
+        bool, typer.Option("--verbose", "-v", help="Show configuration and job diagnostics.")
+    ] = False,
     resume: Annotated[
         bool | None, typer.Option("--resume/--no-resume", help="Reuse valid stages or start fresh.")
     ] = None,
@@ -477,6 +485,8 @@ def process(
         config_path=config_path,
         profile=profile,
         dry_run=dry_run,
+        output_json=output_json,
+        verbose=verbose,
         resume=resume,
         from_stage=from_stage,
         force_stage=force_stage,
@@ -778,25 +788,21 @@ def clean(
     ] = False,
     dry_run: Annotated[
         bool,
-        typer.Option("--dry-run", help="Preview --final-only cleanup without changing files."),
+        typer.Option("--dry-run", help="Preview cleanup without changing files."),
     ] = False,
     yes: Annotated[bool, typer.Option("--yes", "-y")] = False,
 ) -> None:
     """Clean job artifacts."""
-    from meeting_notes.cleanup import CleanupError, run_final_only_cleanup
-    from meeting_notes.pipeline import run_clean
+    from meeting_notes.cleanup import CleanupError, run_artifact_cleanup, run_final_only_cleanup
 
-    if final_only and stage:
+    if final_only and stage is not None:
         console.print("[red]--final-only and --stage are mutually exclusive.[/red]")
-        raise typer.Exit(2)
-    if dry_run and not final_only:
-        console.print("[red]--dry-run requires --final-only.[/red]")
         raise typer.Exit(2)
     try:
         if final_only:
             run_final_only_cleanup(job_dir, yes=yes, dry_run=dry_run)
         else:
-            run_clean(job_dir=job_dir, stage=stage, yes=yes)
-    except (CleanupError, JobError) as error:
-        console.print(f"[red]{error}[/red]")
+            run_artifact_cleanup(job_dir, stage=stage, yes=yes, dry_run=dry_run)
+    except (CleanupError, JobError, OSError) as error:
+        typer.echo(str(error), err=True)
         raise typer.Exit(1) from error
