@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import tomllib
+from pathlib import Path
+
 from typer.testing import CliRunner
 
 from meeting_notes.cli import app
@@ -15,7 +19,9 @@ class TestCLIBasic:
     def test_version(self) -> None:
         result = runner.invoke(app, ["--version"])
         assert result.exit_code == 0
-        assert "0.1.0" in result.output
+        with (Path(__file__).parents[2] / "pyproject.toml").open("rb") as manifest:
+            version = tomllib.load(manifest)["project"]["version"]
+        assert result.stdout.strip() == f"meeting-notes {version}"
 
     def test_help(self) -> None:
         result = runner.invoke(app, ["--help"])
@@ -77,6 +83,28 @@ class TestCLIBasic:
 
 class TestCLIConfigCommands:
     """Test config subcommands."""
+
+    def test_config_show_json(self, tmp_path: Path) -> None:
+        """Piped output includes defaults and preserves Unicode without terminal formatting."""
+        path = tmp_path / "config.yaml"
+        path.write_text("setup: {completed: true, profile: 회의}", encoding="utf-8")
+        result = runner.invoke(app, ["config", "show", "--json", "--config", str(path)])
+        assert result.exit_code == 0
+        data = json.loads(result.stdout)
+        assert data["setup"]["profile"] == "회의"
+        assert "asr_backend" in data["runtime"]
+
+    def test_incomplete_setup(self, tmp_path: Path) -> None:
+        """Status explains incomplete setup; JSON export fails without polluting stdout."""
+        path = tmp_path / "config.yaml"
+        path.write_text("setup: {completed: false}", encoding="utf-8")
+        status = runner.invoke(app, ["config", "status", "--config", str(path)])
+        assert status.exit_code == 0
+        assert "finish setup" in " ".join(status.output.split())
+        result = runner.invoke(app, ["config", "show", "--json", "--config", str(path)])
+        assert result.exit_code == 1
+        assert not result.stdout
+        assert "finish setup" in " ".join(result.output.split())
 
     def test_config_status_no_config(self) -> None:
         result = runner.invoke(app, ["config", "status"])

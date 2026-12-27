@@ -22,7 +22,7 @@ console = Console(stderr=True)
 
 def _version_callback(value: bool) -> None:
     if value:
-        console.print(f"meeting-notes {__version__}")
+        typer.echo(f"meeting-notes {__version__}")
         raise typer.Exit()
 
 
@@ -90,11 +90,14 @@ def config_show(
         bool, typer.Option("--resolved", help="Show fully resolved configuration.")
     ] = False,
     config_path: Annotated[str | None, typer.Option("--config")] = None,
+    output_json: Annotated[
+        bool, typer.Option("--json", help="Write resolved configuration as JSON to stdout.")
+    ] = False,
 ) -> None:
     """Show current configuration."""
     from meeting_notes.configure import show_config
 
-    show_config(resolved=resolved, config_path=config_path)
+    show_config(resolved=resolved, config_path=config_path, output_json=output_json)
 
 
 @config_app.command("status")

@@ -847,6 +847,11 @@ An explicit `--config`, `MEETING_NOTES_CONFIG`, or project-local
 `meeting-notes config status` and `meeting-notes config show --resolved` before
 scrubbing.
 
+For scripts, `uv run meeting-notes config show --json` writes the resolved
+configuration, including defaults, to stdout. Errors go to stderr and return
+a nonzero exit code. Review the output for private paths and command arguments
+before sharing it.
+
 First-party managed cache directories live under `project.cache_dir` and can be
 removed after meeting-notes processes have stopped; required runtimes and models
 will need to be downloaded or rebuilt again. Older releases used the OS user cache.

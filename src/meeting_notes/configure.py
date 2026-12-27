@@ -15,6 +15,7 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
+from meeting_notes import __version__
 from meeting_notes.artifacts import WHISPER_CPP_VERSION
 from meeting_notes.config import (
     DEFAULT_CONFIG_PATH,
@@ -113,7 +114,7 @@ def _create_safe_defaults(
         setup=SetupConfig(
             completed=True,
             profile="safe-cpu",
-            created_at=None,
+            created_by_version=__version__,
         ),
     )
 
@@ -394,6 +395,7 @@ def _run_interactive_wizard(config_path: str | None = None) -> None:
         setup=SetupConfig(
             completed=True,
             profile=selected_backend["profile"],
+            created_by_version=__version__,
         ),
         runtime={
             "device": selected_backend["runtime_device"],
@@ -677,7 +679,9 @@ def _default_model_index(model_options: list[dict]) -> int:
     return small if model_options[turbo - 1]["fit"] in {"not_detected", "incompatible"} else turbo
 
 
-def show_config(resolved: bool = False, config_path: str | None = None) -> None:
+def show_config(
+    resolved: bool = False, config_path: str | None = None, *, output_json: bool = False
+) -> None:
     """Show current configuration."""
     try:
         config = load_config(config_path)
@@ -685,15 +689,16 @@ def show_config(resolved: bool = False, config_path: str | None = None) -> None:
         console.print(f"[red]{e}[/red]")
         raise typer.Exit(1) from e
 
-    if resolved:
-        console.print_json(config.model_dump_json(indent=2))
-    else:
-        from meeting_notes.config import _resolve_config_path
+    if output_json:
+        typer.echo(config.model_dump_json(indent=2))
+        return
 
-        path = _resolve_config_path(config_path)
-        console.print(f"Config path: {path}")
+    if not resolved:
+        from meeting_notes.config import resolve_config_path
+
+        console.print(f"Config path: {resolve_config_path(config_path)}")
         console.print(f"Profile: {config.setup.profile}")
-        console.print_json(config.model_dump_json(indent=2))
+    console.print_json(config.model_dump_json(indent=2))
 
 
 def config_status_cmd(config_path: str | None = None) -> None:
@@ -717,8 +722,8 @@ def config_status_cmd(config_path: str | None = None) -> None:
                 console.print(f"  Diarization ROCm: {rocm.get('state')} ({rocm.get('detail')})")
             for line in _diarization_recommendations(config, checks):
                 console.print(line)
-        except ConfigValidationError as e:
-            console.print(f"[yellow]Config invalid: {e}[/yellow]")
+        except (ConfigNotFoundError, ConfigValidationError) as e:
+            console.print(f"Config invalid: {e}", style="yellow", markup=False)
     else:
         console.print("[yellow]No configuration found.[/yellow]")
         console.print(f"Expected at: {DEFAULT_CONFIG_PATH}")
