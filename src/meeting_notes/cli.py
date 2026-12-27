@@ -432,16 +432,24 @@ def diarization_remove_runtime(
 def process(
     input_file: Annotated[str, typer.Argument(help="Path to audio/video file.")],
     config_path: Annotated[str | None, typer.Option("--config")] = None,
-    profile: Annotated[str | None, typer.Option("--profile")] = None,
+    profile: Annotated[
+        str | None, typer.Option("--profile", help="Profile name or YAML path for this run.")
+    ] = None,
     dry_run: Annotated[
         bool, typer.Option("--dry-run", help="Show plan without executing.")
     ] = False,
     resume: Annotated[
-        bool, typer.Option("--resume/--no-resume", help="Resume from existing job.")
-    ] = True,
-    from_stage: Annotated[str | None, typer.Option("--from")] = None,
-    force_stage: Annotated[str | None, typer.Option("--force-stage")] = None,
-    finalize_names: Annotated[bool, typer.Option("--finalize-names/--no-finalize-names")] = True,
+        bool | None, typer.Option("--resume/--no-resume", help="Reuse valid stages or start fresh.")
+    ] = None,
+    from_stage: Annotated[
+        str | None, typer.Option("--from", help="Start here, requiring valid earlier outputs.")
+    ] = None,
+    force_stage: Annotated[
+        str | None, typer.Option("--force-stage", help="Rerun this stage and those after it.")
+    ] = None,
+    finalize_names: Annotated[
+        bool | None, typer.Option("--finalize-names/--no-finalize-names")
+    ] = None,
     local_only: Annotated[
         bool, typer.Option("--local-only", help="Reject remote summarization adapters.")
     ] = False,

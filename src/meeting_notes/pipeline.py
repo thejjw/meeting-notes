@@ -8,7 +8,7 @@ import re
 import shutil
 import subprocess
 import time
-from contextlib import suppress
+from contextlib import contextmanager, nullcontext, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -17,7 +17,9 @@ import structlog
 import typer
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Generator, Sequence
+
+    from meeting_notes.audio.inspect import MediaInfo
 
 from rich.console import Console
 from rich.progress import Progress, SpinnerColumn, TextColumn
@@ -37,16 +39,22 @@ from meeting_notes.errors import (
     ConfigurationError,
     DependencyMissingError,
     DiarizationUnavailableError,
+    JobError,
     StageCancelledError,
 )
 from meeting_notes.jobs import (
     create_job_dir,
+    job_lock,
+    job_path,
     load_manifest,
     make_job_slug,
     save_manifest,
     update_stage_status,
 )
 from meeting_notes.json_types import is_dict, is_list
+from meeting_notes.planning import STAGES, plan_stages
+from meeting_notes.preflight import check_dependencies, check_disk_space
+from meeting_notes.profiles import apply_profile
 from meeting_notes.publication import (
     managed_files,
     publication_paths,
@@ -91,7 +99,8 @@ def _check_tools(config: MeetingNotesConfig) -> None:
         try:
             result = run_command([tool_path, "-version"], timeout=5.0, label=f"check-{tool_name}")
             if not result.success:
-                console.print(f"[yellow]Warning: {tool_name} may not be available[/yellow]")
+                typer.echo(f"{tool_name} failed its version check at '{tool_path}'.", err=True)
+                raise typer.Exit(1)
         except RuntimeError as exc:
             console.print(f"[red]{tool_name} not found at '{tool_path}'. Install FFmpeg.[/red]")
             raise typer.Exit(1) from exc
@@ -270,10 +279,10 @@ def run_pipeline(
     config_path: str | None = None,
     profile: str | None = None,
     dry_run: bool = False,
-    resume: bool = True,
+    resume: bool | None = None,
     from_stage: str | None = None,
     force_stage: str | None = None,
-    finalize_names: bool = True,
+    finalize_names: bool | None = None,
     local_only: bool = False,
     copy_to_input: bool = False,
     num_speakers: int | None = None,
@@ -283,82 +292,125 @@ def run_pipeline(
     """Process an audio/video file into meeting notes."""
     pipeline_started = time.monotonic()
     config = _load_or_fail(config_path)
+    if profile is not None:
+        try:
+            config = apply_profile(config, profile)
+        except ConfigurationError as exc:
+            raise typer.BadParameter(str(exc), param_hint="--profile") from exc
+    if resume is not None:
+        config.project.resume = resume
+    if finalize_names is not None:
+        config.naming.enabled = finalize_names
+        config.naming.finalize_after_summary = finalize_names
     config = _apply_speaker_overrides(
         config,
         num_speakers=num_speakers,
         min_speakers=min_speakers,
         max_speakers=max_speakers,
     )
-    _check_tools(config)
-
     source = Path(input_file)
-    if not source.exists():
-        console.print(f"[red]File not found:[/red] {input_file}")
+    if not source.is_file():
+        typer.echo(f"File not found: {input_file}", err=True)
         raise typer.Exit(1)
-    if not dry_run:
-        _check_asr_readiness(config, config_path)
 
-    # Create job directory
-    slug = make_job_slug(source)
     data_dir = Path(config.project.data_dir)
-    job_dir = create_job_dir(data_dir, slug, resume=config.project.resume)
-    manifest = load_manifest(job_dir)
+    try:
+        slug = make_job_slug(source)
+        canonical = job_path(data_dir, slug, resume=True)
+        # Serialize fresh-job allocation with resumptions of the same recording.
+        with nullcontext() if dry_run else job_lock(canonical):
+            job_dir = job_path(data_dir, slug, resume=config.project.resume)
+            manifest = load_manifest(job_dir)
+            source_hash = slug.rsplit("-", 1)[1]
+            plan = plan_stages(
+                config,
+                job_dir,
+                source,
+                source_hash,
+                manifest,
+                from_stage=from_stage,
+                force_stage=force_stage,
+                copy_to_input=copy_to_input,
+            )
+            if dry_run:
+                _print_dry_run(config, source, job_dir, list(plan))
+                return
+            if not plan:
+                console.print("All stages are up to date.")
+                console.print(f"  Job: {job_dir}")
+                return
+            _execute_plan(
+                config,
+                config_path,
+                source,
+                source_hash,
+                job_dir,
+                manifest,
+                plan,
+                pipeline_started,
+                local_only=local_only,
+                copy_to_input=copy_to_input,
+            )
+    except (JobError, OSError, RuntimeError, ValueError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+
+
+def _execute_plan(
+    config: MeetingNotesConfig,
+    config_path: str | None,
+    source: Path,
+    source_hash: str,
+    job_dir: Path,
+    manifest: Manifest,
+    plan: dict[str, str],
+    pipeline_started: float,
+    *,
+    local_only: bool,
+    copy_to_input: bool,
+) -> None:
+    """Preflight only the pending work, then checkpoint each stage under the job lock."""
+    stages = list(plan)
+    if "prepare" in plan or "transcribe" in plan:
+        _check_tools(config)
+    if "transcribe" in plan:
+        _check_asr_readiness(config, config_path)
+    check_dependencies(config, stages, local_only=local_only)
+    info = None
+    if "prepare" in plan:
+        info = inspect_media(
+            source, ffprobe_path=config.runtime.ffprobe_path, known_hash=source_hash
+        )
+    duration = info.duration_seconds if info else manifest["source"].get("duration_seconds", 0.0)
+    check_disk_space(
+        config, source, job_dir, stages, duration_seconds=duration, copy_to_input=copy_to_input
+    )
+    create_job_dir(Path(config.project.data_dir), job_dir.name)
     run_id = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
     run_started_at = datetime.now(UTC).isoformat()
-
-    # Copy source into job
     if config.project.copy_source_into_job:
         source_in_job = job_dir / "source" / source.name
         if not source_in_job.exists():
-            shutil.copy2(source, source_in_job)
-        manifest["source"]["original_path"] = str(source)
-        manifest["source"]["original_filename"] = source.name
-
+            temporary = source_in_job.with_name(f".{run_id}.tmp")
+            try:
+                shutil.copy2(source, temporary)
+                os.replace(temporary, source_in_job)
+            finally:
+                temporary.unlink(missing_ok=True)
+    manifest["source"].update(original_path=str(source), original_filename=source.name)
+    _invalidate_from(manifest, stages[0])
     save_manifest(job_dir, manifest)
-
-    stages = ["prepare", "transcribe"]
-    if config.diarization.enabled:
-        stages.append("diarize")
-    stages.append("merge")
-    if config.summarization.enabled:
-        stages.append("summarize")
-    stages.append("render")
-    if config.naming.enabled and config.naming.finalize_after_summary:
-        stages.append("finalize")
-
-    if dry_run:
-        _print_dry_run(config, source, job_dir, stages)
-        return
-
-    # Determine start stage and force-stage handling
-    start_idx = 0
-    if from_stage:
-        for i, s in enumerate(stages):
-            if s == from_stage:
-                start_idx = i
-                break
-
-    # Force-stage: mark specific stage as needing re-run
-    if force_stage:
-        # Also clear downstream stages from manifest
-        in_force = False
-        for s in reversed(stages):
-            if s == force_stage:
-                in_force = True
-            if in_force:
-                update_stage_status(manifest, s, "pending")
-
     total = len(stages)
     with Progress(
         SpinnerColumn(),
         TextColumn("[progress.description]{task.description}"),
         console=console,
     ) as progress:
-        for i, stage in enumerate(stages[start_idx:], start=start_idx):
+        for i, stage in enumerate(stages):
             task = progress.add_task(f"[{i + 1}/{total}] {stage}...", total=None)
             try:
                 if stage == "prepare":
-                    manifest = _run_prepare(source, job_dir, manifest, config)
+                    manifest = _run_prepare(source, job_dir, manifest, config, info=info)
                     _print_time_estimate(config, manifest, stages, job_dir)
                 elif stage == "transcribe":
                     manifest = _run_transcribe(job_dir, manifest, config)
@@ -380,7 +432,14 @@ def run_pipeline(
                         run_id=run_id,
                         started_at=run_started_at,
                     )
+                if manifest["stages"][stage]["status"] != "completed":
+                    raise JobError(
+                        f"Stage '{stage}' did not complete; stopping before publication."
+                    )
+                manifest["stages"][stage]["config_fingerprint"] = plan[stage]
+                save_manifest(job_dir, manifest)
             except StageCancelledError as exc:
+                update_stage_status(manifest, stage, "cancelled")
                 console.print(f"\n[yellow]Stage '{stage}' cancelled.[/yellow]")
                 save_manifest(job_dir, manifest)
                 write_run_report(
@@ -414,7 +473,6 @@ def run_pipeline(
                 raise typer.Exit(1) from e
             progress.update(task, completed=True, description=f"[{i + 1}/{total}] {stage} done")
 
-    save_manifest(job_dir, manifest)
     if manifest.get("finalized", {}).get("generation_id") != run_id:
         write_run_report(
             job_dir / "output" / "runs" / run_id / "report.md",
@@ -466,6 +524,8 @@ def _print_dry_run(
     console.print(f"\n  Source: {source}")
     console.print(f"  Job dir: {job_dir}")
     console.print("\n[bold]Planned stages:[/bold]")
+    if not stages:
+        console.print("  All stages are up to date.")
     for i, stage in enumerate(stages, 1):
         console.print(f"  [{i}/{len(stages)}] {stage}")
 
@@ -497,12 +557,14 @@ def _run_prepare(
     job_dir: Path,
     manifest: Manifest,
     config: MeetingNotesConfig,
+    *,
+    info: MediaInfo | None = None,
 ) -> Manifest:
     """Stage: Inspect source and normalize audio."""
     update_stage_status(manifest, "prepare", "running")
     try:
-        # Inspect
-        info = inspect_media(source, ffprobe_path=config.runtime.ffprobe_path)
+        if info is None:
+            info = inspect_media(source, ffprobe_path=config.runtime.ffprobe_path)
         manifest["source"]["hash"] = info.file_hash
         manifest["source"]["duration_seconds"] = info.duration_seconds
         manifest["source"]["format"] = info.format_name
@@ -936,7 +998,7 @@ def _run_merge(job_dir: Path, manifest: Manifest, config: MeetingNotesConfig) ->
 
         # Load diarization if available
         diar_path = job_dir / "diarization" / "diarization.json"
-        if diar_path.exists():
+        if config.diarization.enabled and diar_path.exists():
             from meeting_notes.diarization.base import DiarizationTurn
 
             diar_data = json.loads(diar_path.read_text(encoding="utf-8"))
@@ -1507,6 +1569,29 @@ def _run_finalize(
 # --- Individual stage commands ---
 
 
+def _invalidate_from(manifest: Manifest, stage: str) -> None:
+    """Prevent interrupted reruns from reusing obsolete downstream results."""
+    for name in STAGES[STAGES.index(stage) :]:
+        if name == stage or name in manifest["stages"]:
+            update_stage_status(manifest, name, "pending")
+            manifest["stages"][name].pop("config_fingerprint", None)
+
+
+@contextmanager
+def _manual_stage(job: Path, stage: str) -> Generator[Manifest]:
+    """Serialize standalone stage writes with process and invalidate dependents."""
+    try:
+        with job_lock(job):
+            manifest = load_manifest(job)
+            _invalidate_from(manifest, stage)
+            save_manifest(job, manifest)
+            yield manifest
+            save_manifest(job, manifest)
+    except JobError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+
+
 def run_prepare(input_file: str, config_path: str | None = None) -> None:
     """Inspect source and normalize audio."""
     config = _load_or_fail(config_path)
@@ -1517,10 +1602,22 @@ def run_prepare(input_file: str, config_path: str | None = None) -> None:
         raise typer.Exit(1)
 
     slug = make_job_slug(source)
-    job_dir = create_job_dir(Path(config.project.data_dir), slug)
-    manifest = load_manifest(job_dir)
-    manifest = _run_prepare(source, job_dir, manifest, config)
-    save_manifest(job_dir, manifest)
+    data_dir = Path(config.project.data_dir)
+    job_dir = job_path(data_dir, slug, resume=True)
+    info = inspect_media(
+        source, ffprobe_path=config.runtime.ffprobe_path, known_hash=slug.rsplit("-", 1)[1]
+    )
+    try:
+        config.project.copy_source_into_job = False
+        check_disk_space(
+            config, source, job_dir, ["prepare"], duration_seconds=info.duration_seconds
+        )
+    except JobError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+    with _manual_stage(job_dir, "prepare") as manifest:
+        create_job_dir(data_dir, slug)
+        _run_prepare(source, job_dir, manifest, config, info=info)
     console.print(f"[green]Prepare complete.[/green] Job: {job_dir}")
 
 
@@ -1528,27 +1625,24 @@ def run_transcribe(job_dir: str, config_path: str | None = None) -> None:
     """Run ASR transcription."""
     config = _load_or_fail(config_path)
     _check_asr_readiness(config, config_path)
-    manifest = load_manifest(Path(job_dir))
-    manifest = _run_transcribe(Path(job_dir), manifest, config)
-    save_manifest(Path(job_dir), manifest)
+    with _manual_stage(Path(job_dir), "transcribe") as manifest:
+        _run_transcribe(Path(job_dir), manifest, config)
     console.print("[green]Transcribe complete.[/green]")
 
 
 def run_diarize(job_dir: str, config_path: str | None = None) -> None:
     """Run speaker diarization."""
     config = _load_or_fail(config_path)
-    manifest = load_manifest(Path(job_dir))
-    manifest = _run_diarize(Path(job_dir), manifest, config)
-    save_manifest(Path(job_dir), manifest)
+    with _manual_stage(Path(job_dir), "diarize") as manifest:
+        _run_diarize(Path(job_dir), manifest, config)
     console.print("[green]Diarize complete.[/green]")
 
 
 def run_merge(job_dir: str, config_path: str | None = None) -> None:
     """Merge transcript and diarization."""
     config = _load_or_fail(config_path)
-    manifest = load_manifest(Path(job_dir))
-    manifest = _run_merge(Path(job_dir), manifest, config)
-    save_manifest(Path(job_dir), manifest)
+    with _manual_stage(Path(job_dir), "merge") as manifest:
+        _run_merge(Path(job_dir), manifest, config)
     console.print("[green]Merge complete.[/green]")
     template = Path(job_dir).resolve() / "speakers.yaml"
     if template.exists():
@@ -1559,18 +1653,16 @@ def run_merge(job_dir: str, config_path: str | None = None) -> None:
 def run_summarize(job_dir: str, config_path: str | None = None) -> None:
     """Run summarization."""
     config = _load_or_fail(config_path)
-    manifest = load_manifest(Path(job_dir))
-    manifest = _run_summarize(Path(job_dir), manifest, config)
-    save_manifest(Path(job_dir), manifest)
+    with _manual_stage(Path(job_dir), "summarize") as manifest:
+        _run_summarize(Path(job_dir), manifest, config)
     console.print("[green]Summarize complete.[/green]")
 
 
 def run_render(job_dir: str, config_path: str | None = None) -> None:
     """Render meeting minutes."""
     config = _load_or_fail(config_path)
-    manifest = load_manifest(Path(job_dir))
-    manifest = _run_render(Path(job_dir), manifest, config)
-    save_manifest(Path(job_dir), manifest)
+    with _manual_stage(Path(job_dir), "render") as manifest:
+        _run_render(Path(job_dir), manifest, config)
     console.print("[green]Render complete.[/green]")
 
 

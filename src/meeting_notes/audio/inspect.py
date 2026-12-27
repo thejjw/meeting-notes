@@ -87,12 +87,15 @@ class MediaInfo:
 def inspect_media(
     file_path: Path,
     ffprobe_path: str = "ffprobe",
+    *,
+    known_hash: str | None = None,
 ) -> MediaInfo:
     """Run FFprobe to extract media metadata.
 
     Args:
         file_path: Path to the media file.
         ffprobe_path: Path to ffprobe executable.
+        known_hash: Content hash already computed for the job slug, if available.
 
     Returns:
         MediaInfo with all extracted metadata.
@@ -108,14 +111,11 @@ def inspect_media(
         file_size_bytes=file_path.stat().st_size,
     )
 
-    # Compute file hash
-    import hashlib
+    if known_hash is None:
+        from meeting_notes.jobs import file_sha256
 
-    h = hashlib.sha256()
-    with open(file_path, "rb") as f:
-        while chunk := f.read(8192):
-            h.update(chunk)
-    info.file_hash = h.hexdigest()[:16]
+        known_hash = file_sha256(file_path)[:16]
+    info.file_hash = known_hash
 
     # Run FFprobe with JSON output
     args = [
