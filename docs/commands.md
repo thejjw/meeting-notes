@@ -59,6 +59,33 @@ Before copying or normalizing, the command checks the dependencies needed
 by pending stages and estimates space for audio and recording copies.
 Allow extra space for temporary chunks, model downloads and exports.
 
+## Inspect and retry jobs
+
+```powershell
+uv run meeting-notes jobs list
+uv run meeting-notes jobs status "$job" --json
+uv run meeting-notes jobs retry "$job" --dry-run --json
+uv run meeting-notes jobs retry "$job" --verbose
+```
+
+Set `$job` to a directory printed by `jobs list`. Listing and status read
+saved checkpoints, not live progress. Both accept `--json`. A job compacted
+with `clean --final-only` no longer has a manifest and cannot be retried.
+
+`jobs retry` resumes that directory, even for a numbered run. Use the same
+working directory, `--config` and `--profile` as the original run. Retry
+uses current settings, keeps a recorded `--local-only` restriction, and
+requires `--copy-to-input` again for external exports. If the original is
+missing, retry can use a verified job copy, but not for external exports
+or in-place naming. A different recording requires a new `process` run.
+
+For automation, `process FILE --dry-run --json` and `jobs retry JOB_DIR
+--dry-run --json` emit `source`, `job_dir`, `copy_source` and an ordered
+`stages` array. Each stage has `stage`, `action` (`run` or `reuse`) and
+`reason`. `--verbose` (`-v`) writes diagnostics to stderr. Exit codes are
+0 for success, 1 for processing or job errors, 2 for invalid CLI usage,
+and 130 for cancelled processing stages.
+
 ## Job Review & Refinement
 | Command | Description |
 |---------|-------------|

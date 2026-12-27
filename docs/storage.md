@@ -32,6 +32,15 @@ The job root also retains `manifest.json`, `speakers.yaml`, and speaker-template
 backups. The manifest contains paths, timestamps, checksums, configuration
 fingerprints, and publication provenance, but not API tokens.
 
+With `copy_source_into_job` enabled, processing checks the stored recording
+against the input hash. A missing or damaged copy is replaced only after the
+new copy passes verification, even when no transcription work is needed.
+
+Use `clean JOB_DIR --dry-run` before deleting artifacts. `--stage` selects
+one directory: `audio`, `asr`, `diarization`, `transcript`, `summary`, `output`
+or `logs`. Without `--stage`, ordinary cleanup retains `audio` and `source`.
+Paths and links to other directories are not valid stage names.
+
 Useful cleanup choices are:
 
 ```powershell

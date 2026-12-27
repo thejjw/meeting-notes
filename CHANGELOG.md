@@ -4,6 +4,17 @@ All notable changes to meeting-notes will be documented in this file.
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-12-28
+
+- Preview any cleanup with `--dry-run`. Stage cleanup accepts only known
+  artifact directories inside a job.
+- Input-side exports preserve existing files by numbering new copies.
+  Processing verifies stored recordings and repairs missing or damaged copies.
+- `jobs list`, `jobs status` and `jobs retry` inspect and resume specific jobs,
+  including numbered runs.
+- `process --dry-run --json` emits a machine-readable plan. Use `--verbose`
+  for processing diagnostics and retry guidance.
+
 ## [0.1.4] - 2026-12-27
 
 - Installed wheels include the summary prompts and JSON schemas. Processing,

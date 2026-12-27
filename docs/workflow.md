@@ -138,7 +138,9 @@ subprocess output, and stack traces. Failed attempts retain only a compact
 report under `output/runs/<run-id>/report.md`.
 
 With `process --copy-to-input`, the same relative layout is copied beside the
-original recording. Without that flag, the input directory is not modified.
+original recording. Existing files are never replaced by an export: a new
+copy gets `_02`, `_03`, and so on before its extension. The command prints
+the actual paths. In-place recording renaming is a separate naming option.
 
 | File | Description |
 |------|-------------|
