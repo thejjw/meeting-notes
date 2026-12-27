@@ -18,6 +18,7 @@ import structlog
 from pydantic import BaseModel
 
 from meeting_notes.errors import JobError
+from meeting_notes.json_types import is_dict
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -194,13 +195,26 @@ def _empty_manifest() -> dict[str, Any]:
     }
 
 
-def load_manifest(job_dir: Path) -> dict[str, Any]:
-    """Load or create a manifest for a job directory."""
+def load_manifest(job_dir: Path, *, required: bool = False) -> dict[str, Any]:
+    """Load a job or provide an empty manifest only when creating a new one."""
     manifest_path = job_dir / "manifest.json"
-    if manifest_path.exists():
-        with open(manifest_path, encoding="utf-8") as f:
-            return json.load(f)
-    return _empty_manifest()
+    if not manifest_path.exists():
+        if required:
+            raise JobError(f"No manifest in {job_dir}. Select a job directory from 'jobs list'.")
+        return _empty_manifest()
+    try:
+        with manifest_path.open(encoding="utf-8") as stream:
+            manifest: object = json.load(stream)
+    except ValueError as error:
+        raise JobError(f"Unreadable manifest in {job_dir}. Restore a valid manifest.") from error
+    if (
+        not is_dict(manifest)
+        or not is_dict(manifest.get("source"))
+        or not is_dict(manifest.get("stages"))
+        or any(not is_dict(item) for item in manifest["stages"].values())
+    ):
+        raise JobError(f"Invalid job manifest in {job_dir}. Restore a valid manifest.")
+    return manifest
 
 
 def save_manifest(job_dir: Path, manifest: dict[str, Any]) -> None:
