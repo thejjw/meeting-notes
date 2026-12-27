@@ -51,7 +51,7 @@ def test_defaults_require_explicit_overwrite(tmp_path: Path) -> None:
     path.write_bytes(original)
     args = ["configure", "--config", str(path), "--accept-defaults", "--yes"]
     runner = CliRunner()
-    with patch("meeting_notes.configure._provision_config") as provision:
+    with patch("meeting_notes.configure.provision_config") as provision:
         result = runner.invoke(app, [*args, "--provision"])
         assert result.exit_code == 1
         assert "--overwrite" in result.stderr

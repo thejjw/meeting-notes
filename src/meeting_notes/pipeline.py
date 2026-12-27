@@ -813,7 +813,7 @@ def _print_diarization_remediation(
     pyannote_installed: bool,
 ) -> None:
     """Print exact setup steps when optional diarization is unavailable."""
-    from meeting_notes.configure import _diarization_recommendations
+    from meeting_notes.diagnostics import diarization_recommendations
     from meeting_notes.diarization.setup import resolve_hf_token
 
     token, _ = resolve_hf_token(config.diarization.token_env)
@@ -825,7 +825,7 @@ def _print_diarization_remediation(
         ),
     }
     console.print("[yellow]  Diarization unavailable.[/yellow]")
-    for line in _diarization_recommendations(config, checks):
+    for line in diarization_recommendations(config, checks):
         console.print(line)
 
 

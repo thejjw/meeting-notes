@@ -127,7 +127,7 @@ class TestCLIDoctor:
     """Test doctor command."""
 
     def test_doctor_runs(self) -> None:
-        with patch("meeting_notes.configure.detect_system", return_value=SystemDiagnostics()):
+        with patch("meeting_notes.diagnostics.detect_system", return_value=SystemDiagnostics()):
             result = runner.invoke(app, ["doctor"])
         assert result.exit_code == 0
         assert "Detected system" in result.output
@@ -135,7 +135,7 @@ class TestCLIDoctor:
     def test_doctor_json(self) -> None:
         diag = SystemDiagnostics(os_name="Linux")
         diag.cpu.model_name = "회의 CPU " * 20
-        with patch("meeting_notes.configure.detect_system", return_value=diag):
+        with patch("meeting_notes.diagnostics.detect_system", return_value=diag):
             result = runner.invoke(app, ["doctor", "--json"])
         assert result.exit_code == 0
         data = json.loads(result.stdout)

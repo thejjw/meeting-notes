@@ -15,10 +15,7 @@ import typer
 
 from meeting_notes.asr.whisper_cpp import WhisperCppBackend
 from meeting_notes.config import MeetingNotesConfig, SetupConfig, load_config, save_config
-from meeting_notes.configure import (
-    _diarization_recommendations,
-    _latest_transcript_metadata,
-)
+from meeting_notes.diagnostics import _latest_transcript_metadata, diarization_recommendations
 from meeting_notes.diarization.pyannote import PyannoteDiarizationBackend
 from meeting_notes.diarization.setup import (
     resolve_hf_token,
@@ -184,7 +181,7 @@ def test_install_cuda_mocked(tmp_path: Path) -> None:
         assert mock_dl.call_count == 1
 
 def test_provision_runtime_dispatches_cuda(tmp_path: Path) -> None:
-    from meeting_notes.configure import _provision_runtime
+    from meeting_notes.management import install_whisper_runtime
 
     config = MeetingNotesConfig()
     config.runtime.device = "cuda"
@@ -192,20 +189,20 @@ def test_provision_runtime_dispatches_cuda(tmp_path: Path) -> None:
     fake_exe.write_text("binary", encoding="utf-8")
 
     with patch("meeting_notes.runtime.install_cuda", return_value=fake_exe) as mock_install:
-        result = _provision_runtime(config)
+        result = install_whisper_runtime(config)
         assert result == fake_exe
         assert config.runtime.whisper_cpp_path == str(fake_exe.resolve())
         mock_install.assert_called_once()
 
 
 def test_provision_runtime_rejects_unsupported_device() -> None:
-    from meeting_notes.configure import _provision_runtime
+    from meeting_notes.management import install_whisper_runtime
 
     config = MeetingNotesConfig()
     config.runtime.device = "unknown-device"
 
     with pytest.raises(RuntimeError, match=r"Managed whisper\.cpp supports cpu, vulkan, or cuda"):
-        _provision_runtime(config)
+        install_whisper_runtime(config)
 
 def test_checksum_verification(tmp_path: Path) -> None:
     artifact = tmp_path / "asset"
@@ -383,7 +380,7 @@ def test_remediation_lists_exact_runtime_model_and_doctor_commands(tmp_path: Pat
 def test_diarization_recommendations_are_actionable() -> None:
     config = MeetingNotesConfig()
     config.diarization.enabled = True
-    guidance = _diarization_recommendations(
+    guidance = diarization_recommendations(
         config,
         {"pyannote_installed": False, "hf_token_ready": False},
     )
@@ -398,7 +395,7 @@ def test_local_diarization_model_does_not_recommend_hf_token(tmp_path: Path) -> 
     config = MeetingNotesConfig()
     config.diarization.enabled = True
     config.diarization.model_path = str(tmp_path / "local-pipeline")
-    guidance = _diarization_recommendations(
+    guidance = diarization_recommendations(
         config,
         {
             "pyannote_installed": True,

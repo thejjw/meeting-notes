@@ -124,7 +124,7 @@ def config_status(
     config_path: Annotated[str | None, typer.Option("--config")] = None,
 ) -> None:
     """Show configuration status."""
-    from meeting_notes.configure import config_status_cmd
+    from meeting_notes.diagnostics import config_status_cmd
 
     config_status_cmd(config_path=config_path)
 
@@ -161,7 +161,7 @@ def doctor(
     ] = False,
 ) -> None:
     """Run environment diagnostics."""
-    from meeting_notes.configure import run_doctor
+    from meeting_notes.diagnostics import run_doctor
 
     run_doctor(output_json=output_json, config_path=config_path, smoke_test=smoke_test)
 
@@ -179,7 +179,7 @@ def resources_show(
     device: Annotated[str | None, typer.Option("--device")] = None,
 ) -> None:
     """Show resource estimates and system capabilities."""
-    from meeting_notes.configure import run_resources_show
+    from meeting_notes.diagnostics import run_resources_show
 
     run_resources_show(model=model, device=device)
 
@@ -194,7 +194,7 @@ app.add_typer(models_app, name="models")
 @models_app.command("list")
 def models_list() -> None:
     """List available models."""
-    from meeting_notes.configure import run_models_list
+    from meeting_notes.management import run_models_list
 
     run_models_list()
 
@@ -205,7 +205,7 @@ def models_status(
     config_path: Annotated[str | None, typer.Option("--config")] = None,
 ) -> None:
     """Show model download status."""
-    from meeting_notes.configure import run_models_status
+    from meeting_notes.management import run_models_status
 
     with _status_errors():
         run_models_status(output_json=output_json, config_path=config_path)
@@ -217,7 +217,7 @@ def models_info(
     backend: Annotated[str, typer.Option("--backend")] = "whisper_cpp",
 ) -> None:
     """Show model information."""
-    from meeting_notes.configure import run_models_info
+    from meeting_notes.management import run_models_info
 
     run_models_info(model=model, backend=backend)
 
@@ -230,7 +230,7 @@ def models_download(
     config_path: Annotated[str | None, typer.Option("--config")] = None,
 ) -> None:
     """Download a model."""
-    from meeting_notes.configure import run_models_download
+    from meeting_notes.management import run_models_download
 
     run_models_download(model=model, backend=backend, yes=yes, config_path=config_path)
 
@@ -242,7 +242,7 @@ def models_verify(
     config_path: Annotated[str | None, typer.Option("--config")] = None,
 ) -> None:
     """Verify a downloaded model."""
-    from meeting_notes.configure import run_models_verify
+    from meeting_notes.management import run_models_verify
 
     run_models_verify(model=model, backend=backend, config_path=config_path)
 
@@ -260,7 +260,7 @@ def runtime_status(
     config_path: Annotated[str | None, typer.Option("--config")] = None,
 ) -> None:
     """Show managed runtime installations."""
-    from meeting_notes.configure import run_runtime_status
+    from meeting_notes.management import run_runtime_status
 
     with _status_errors():
         run_runtime_status(output_json=output_json, config_path=config_path)
@@ -274,7 +274,7 @@ def runtime_install(
     yes: Annotated[bool, typer.Option("--yes", "-y")] = False,
 ) -> None:
     """Install a verified CPU or CUDA runtime, or build a Vulkan runtime."""
-    from meeting_notes.configure import run_runtime_install
+    from meeting_notes.management import run_runtime_install
 
     run_runtime_install(device=device, version=version, config_path=config_path, yes=yes)
 
@@ -292,7 +292,7 @@ def cache_status(
     config_path: Annotated[str | None, typer.Option("--config")] = None,
 ) -> None:
     """Show project-local and legacy meeting-notes cache usage."""
-    from meeting_notes.configure import run_cache_status
+    from meeting_notes.management import run_cache_status
 
     with _status_errors():
         run_cache_status(config_path=config_path, output_json=output_json)
@@ -304,7 +304,7 @@ def cache_migrate(
     yes: Annotated[bool, typer.Option("--yes", "-y")] = False,
 ) -> None:
     """Migrate recognized legacy Whisper assets into the project cache."""
-    from meeting_notes.configure import run_cache_migrate
+    from meeting_notes.management import run_cache_migrate
 
     try:
         run_cache_migrate(config_path=config_path, yes=yes)

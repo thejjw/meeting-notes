@@ -14,11 +14,8 @@ from meeting_notes.asr.lemonade import LemonadeASRBackend
 from meeting_notes.asr.registry import get_configured_backend, list_backends
 from meeting_notes.audio.chunk import AudioChunk
 from meeting_notes.config import MeetingNotesConfig
-from meeting_notes.configure import (
-    _build_backend_options,
-    _provision_lemonade_model,
-    _provision_lemonade_summarizer,
-)
+from meeting_notes.configure import _build_backend_options
+from meeting_notes.management import install_lemonade_asr, install_lemonade_summarizer
 from meeting_notes.pipeline import _merge_asr_chunks, _transcription_chunks
 from meeting_notes.resources import SystemDiagnostics
 from meeting_notes.summarization.adapters import LemonadeAdapter
@@ -392,7 +389,7 @@ def test_provision_requires_running_server() -> None:
         patch.object(LemonadeASRBackend, "is_available", return_value=False),
         pytest.raises(RuntimeError, match="Start Lemonade Server manually"),
     ):
-        _provision_lemonade_model(config, yes=True)
+        install_lemonade_asr(config, yes=True)
 
 
 def test_provision_pulls_and_loads_registered_model() -> None:
@@ -408,7 +405,7 @@ def test_provision_pulls_and_loads_registered_model() -> None:
         patch.object(LemonadeASRBackend, "pull_model") as pull,
         patch.object(LemonadeASRBackend, "load_model", return_value=ready) as load,
     ):
-        assert _provision_lemonade_model(config, yes=True) == "Whisper-Large-v3-Turbo"
+        assert install_lemonade_asr(config, yes=True) == "Whisper-Large-v3-Turbo"
     pull.assert_called_once()
     load.assert_called_once()
 
@@ -419,7 +416,7 @@ def test_summarizer_provision_requires_running_server() -> None:
         patch.object(LemonadeAdapter, "is_available", return_value=False),
         pytest.raises(RuntimeError, match="Start Lemonade Server manually"),
     ):
-        _provision_lemonade_summarizer(config, yes=True)
+        install_lemonade_summarizer(config, yes=True)
 
 
 def test_summarizer_provision_pulls_and_loads_model() -> None:
@@ -438,7 +435,7 @@ def test_summarizer_provision_pulls_and_loads_model() -> None:
         patch.object(LemonadeAdapter, "pull_model") as pull,
         patch.object(LemonadeAdapter, "ensure_model_ready") as ready,
     ):
-        assert _provision_lemonade_summarizer(config, yes=True) == "Gemma-4-26B-A4B-it-MTP-GGUF"
+        assert install_lemonade_summarizer(config, yes=True) == "Gemma-4-26B-A4B-it-MTP-GGUF"
     pull.assert_called_once()
     ready.assert_called_once()
 
