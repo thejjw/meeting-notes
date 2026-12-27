@@ -12,12 +12,46 @@ see its options.
 |---------|-------------|
 | `meeting-notes configure` | Interactive setup wizard |
 | `meeting-notes process FILE` | **Main command** — full pipeline execution |
-| `meeting-notes process FILE --dry-run` | Show execution plan without running |
-| `meeting-notes process FILE --from STAGE` | Resume pipeline execution from a specific stage |
-| `meeting-notes process FILE --force-stage STAGE` | Re-run a specific stage |
+| `meeting-notes process FILE --dry-run` | Show pending stages without creating files or probing providers |
+| `meeting-notes process FILE --profile NAME` | Overlay a bundled profile or a YAML file for this run |
+| `meeting-notes process FILE --resume` | Reuse completed work in the original job when inputs match |
+| `meeting-notes process FILE --no-resume` | Start fresh in a separate job without replacing previous work |
+| `meeting-notes process FILE --from STAGE` | Start at a stage if its prerequisites are valid |
+| `meeting-notes process FILE --force-stage STAGE` | Rerun this stage and later ones, repairing stale prerequisites first |
+| `meeting-notes process FILE --no-finalize-names` | Skip final publication; `--finalize-names` explicitly enables it |
 | `meeting-notes process FILE --num-speakers N` | Use a known exact speaker count for this run |
 | `meeting-notes process FILE --min-speakers N --max-speakers N` | Bound automatic speaker counting for this run |
 | `meeting-notes doctor` | Check environment, dependencies, and tool integrity |
+
+## Resume or repeat work
+
+```powershell
+uv run meeting-notes process "$recording" --dry-run
+uv run meeting-notes process "$recording" --resume
+uv run meeting-notes process "$recording" --force-stage summarize
+```
+
+By default `project.resume` controls reuse. Each completed stage gets a
+checkpoint. A changed input, missing required output, or interrupted stage
+restarts processing there and invalidates later stages. For example, a new
+summary prompt does not require new transcription. Jobs from before 0.1.3
+lack checkpoints: ordinary resume rebuilds them. Use `--from` to explicitly
+trust earlier completed stages with existing outputs.
+
+Use either `--from` or `--force-stage`, not both. The order is `prepare`,
+`transcribe`, optional `diarize`, `merge`, then `summarize`, `render` and
+`finalize` when enabled. Transcript-only runs stop at `merge`. If a stage
+is disabled, select a different stage or change the configuration first.
+
+A new job gets a numbered suffix if the original directory exists. `--resume`
+targets the original directory, not a numbered copy. Concurrent processing
+of the same recording in the same data directory fails immediately; wait
+for the first writer to finish. Lock files under `meetings/.locks/` can
+remain after exit and do not indicate an active process.
+
+Before copying or normalizing, the command checks the dependencies needed
+by pending stages and estimates space for audio and recording copies.
+Allow extra space for temporary chunks, model downloads and exports.
 
 ## Job Review & Refinement
 | Command | Description |

@@ -4,6 +4,17 @@ All notable changes to meeting-notes will be documented in this file.
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-27
+
+- `process --dry-run` previews pending work without writing files, copying the
+  recording or contacting providers.
+- Resume reuses completed stages with matching inputs and available outputs.
+  `--no-resume` keeps previous jobs intact. Invalid or disabled stage selections
+  now fail instead of silently restarting the recording.
+- `--profile` and `--[no-]finalize-names` override settings for a single run.
+- Processing checks dependencies and available disk space before transcription,
+  rejects concurrent processing of the same job and saves each stage atomically.
+
 ## [0.1.2] - 2026-12-27
 
 - `configure --accept-defaults` now refuses to replace existing settings without
