@@ -6,13 +6,19 @@ import hashlib
 import json
 import os
 import re
+import sys
 import tempfile
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 import structlog
+from pydantic import BaseModel
+
+from meeting_notes.errors import JobError
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
     from pathlib import Path
 
 log = structlog.get_logger()
@@ -90,16 +96,47 @@ def make_job_slug(source_path: Path, title_hint: str | None = None) -> str:
     return f"{date_str}-{slug_part}-{path_hash}"
 
 
+@contextmanager
+def job_lock(job_dir: Path) -> Generator[None, None, None]:
+    """Exclusively lock a job without creating it or waiting for another writer."""
+    path = job_dir.parent / ".locks" / f"{job_dir.name}.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # Never unlink the file: contenders must always lock the same underlying file.
+    # Closing the handle releases the lock, including on process termination.
+    with path.open("a+b") as stream:
+        try:
+            if sys.platform == "win32":
+                import msvcrt
+
+                stream.seek(0)
+                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except (BlockingIOError, PermissionError) as exc:
+            raise JobError(f"Job is already locked: {job_dir}") from exc
+        yield
+
+
+def job_path(data_dir: Path, slug: str, *, resume: bool) -> Path:
+    """Resolve the standard or first unused job path without creating it."""
+    base = data_dir / "meetings" / slug
+    if resume:
+        return base
+    candidate = base
+    suffix = 2
+    while candidate.exists(follow_symlinks=False):
+        candidate = base.with_name(f"{slug}-{suffix}")
+        suffix += 1
+    return candidate
+
+
 def create_job_dir(data_dir: Path, slug: str, *, resume: bool = True) -> Path:
-    """Create or reuse a job directory with standard subdirectories.
-
-    Returns the job directory path.
-    """
-    job_dir = data_dir / "meetings" / slug
-
-    if job_dir.exists() and resume:
-        log.info("job.resuming", job_dir=str(job_dir))
-        return job_dir
+    """Create or restore a job directory with standard subdirectories."""
+    job_dir = job_path(data_dir, slug, resume=resume)
+    resuming = resume and job_dir.exists()
+    job_dir.mkdir(parents=True, exist_ok=resume)
 
     # Create all subdirectories
     subdirs = [
@@ -118,7 +155,7 @@ def create_job_dir(data_dir: Path, slug: str, *, resume: bool = True) -> Path:
     for sub in subdirs:
         (job_dir / sub).mkdir(parents=True, exist_ok=True)
 
-    log.info("job.created", job_dir=str(job_dir))
+    log.info("job.resuming" if resuming else "job.created", job_dir=str(job_dir))
     return job_dir
 
 
@@ -152,16 +189,7 @@ def load_manifest(job_dir: Path) -> dict[str, Any]:
 def save_manifest(job_dir: Path, manifest: dict[str, Any]) -> None:
     """Atomically save manifest to disk."""
     manifest["updated_at"] = datetime.now(UTC).isoformat()
-    manifest_path = job_dir / "manifest.json"
-    tmp_path = manifest_path.with_suffix(".tmp")
-
-    with open(tmp_path, "w", encoding="utf-8") as f:
-        json.dump(manifest, f, indent=2, ensure_ascii=False)
-
-    # Atomic rename
-    if manifest_path.exists():
-        manifest_path.unlink()
-    os.rename(str(tmp_path), str(manifest_path))
+    atomic_write_text(job_dir / "manifest.json", json.dumps(manifest, indent=2, ensure_ascii=False))
 
 
 def update_stage_status(
@@ -213,14 +241,10 @@ def compute_stage_fingerprint(
 
     Used to determine if a stage needs re-running when config changes.
     """
-    parts = [source_hash]
-    if model_hash:
-        parts.append(model_hash)
-    if glossary_hash:
-        parts.append(glossary_hash)
-    if prompt_hash:
-        parts.append(prompt_hash)
-    return _text_hash("|".join(parts))
+    if isinstance(config, BaseModel):
+        config = config.model_dump(mode="json")
+    parts = (source_hash, config, model_hash, glossary_hash, prompt_hash)
+    return _text_hash(json.dumps(parts, sort_keys=True, separators=(",", ":")))
 
 
 def stage_is_stale(manifest: dict[str, Any], stage_name: str, current_fingerprint: str) -> bool:
@@ -232,4 +256,4 @@ def stage_is_stale(manifest: dict[str, Any], stage_name: str, current_fingerprin
 
     if saved_status != "completed":
         return True
-    return bool(saved_fp and saved_fp != current_fingerprint)
+    return not saved_fp or saved_fp != current_fingerprint
