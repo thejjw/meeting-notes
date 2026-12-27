@@ -4,6 +4,16 @@ All notable changes to meeting-notes will be documented in this file.
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-27
+
+- Installed wheels include the summary prompts and JSON schemas. Processing,
+  review and provider tests use the same defaults and report missing custom files.
+- Resume verifies output checksums and repairs damaged stages. `--dry-run`
+  explains what will run and why. Older checkpoints are rebuilt once unless
+  you explicitly trust earlier outputs with `--from`.
+- Speaker review, clarification review and cleanup now respect processing locks.
+- Subtitle-only exports retain the JSON transcript needed for merging.
+
 ## [0.1.3] - 2026-12-27
 
 - `process --dry-run` previews pending work without writing files, copying the
