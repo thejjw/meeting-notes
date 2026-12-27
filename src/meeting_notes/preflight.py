@@ -115,6 +115,7 @@ def check_disk_space(
     *,
     duration_seconds: float,
     copy_to_input: bool = False,
+    replace_source: bool = False,
 ) -> None:
     """Estimate additional job storage before writing any recording or normalized audio."""
     if not stages:
@@ -129,7 +130,9 @@ def check_disk_space(
 
     try:
         stored = job_dir / "source" / source.name
-        copy_source = config.project.copy_source_into_job and not stored.exists()
+        copy_source = config.project.copy_source_into_job and (
+            replace_source or not stored.exists()
+        )
         source_size = source.stat().st_size if copy_source else 0
         required += source_size
 

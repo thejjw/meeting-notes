@@ -299,6 +299,11 @@ def publish_recording(job_dir: Path, target: Path, manifest: dict[str, Any]) -> 
             )
     if not source.exists():
         return None
+    expected = manifest["source"].get("hash")
+    if expected:
+        from meeting_notes.recording_files import verify_recording
+
+        verify_recording(source, expected)
     try:
         os.link(source, target)
     except OSError:
