@@ -4,23 +4,22 @@ Thank you for your interest in contributing!
 
 ## Development Setup
 
-```bash
-# Clone the repository
-git clone <repo-url>
-cd meeting-notes
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/), clone the repository,
+and run these commands from its root:
 
-# Install dependencies
-uv sync --group dev
-
-# Run tests
-uv run pytest
-
-# Run linter
-uv run ruff check .
-
-# Run type checker (with optional dependencies)
-uv run --extra all pyright
+```powershell
+uv sync --locked --group dev
+uv run --no-sync pytest tests/unit/ -m "not integration and not slow"
+uv run --no-sync ruff check .
+uv run --locked --group dev --extra all pyright
 ```
+
+`--locked` checks that `uv.lock` matches the project without rewriting it.
+After an intentional dependency change, run `uv lock` and commit the updated
+lockfile with `pyproject.toml`. `--no-sync` uses the environment from the first
+command. Strict Pyright checks `src` with optional backend packages installed;
+this last command can download large ML libraries. Repeat the first command
+to return to the development environment without extras.
 
 ## Project Structure
 
@@ -68,16 +67,27 @@ The project strictly pins Python to `3.12.x` in `pyproject.toml` (`requires-pyth
 
 ## Testing
 
-```bash
+```powershell
 # Unit tests only
-uv run pytest tests/unit/
+uv run --locked --group dev pytest tests/unit/
 
 # All tests including integration
-uv run pytest
+uv run --locked --group dev pytest
 
 # Specific test file
-uv run pytest tests/unit/test_config.py
+uv run --locked --group dev pytest tests/unit/test_config.py
 ```
+
+### Manual GitHub Actions checks
+
+CI never starts on a push, pull request, or schedule. Once `ci.yml` is on the
+default branch, contributors with write access can select **Actions → CI →
+Run workflow**, choose a branch, and click **Run workflow**.
+
+Linux and Windows run unit tests excluding integration and slow tests.
+Linux also runs Ruff; Windows runs
+strict Pyright with the `all` extra. Each job has a 15-minute limit. Starting
+another run for the same ref cancels the previous run.
 
 ## Git Workflow
 
