@@ -4,6 +4,13 @@ All notable changes to meeting-notes will be documented in this file.
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-27
+
+- `config show --json` prints resolved configuration to stdout for scripts.
+- `config status` explains how to finish incomplete setup instead of crashing.
+- `--version` prints to stdout, and newly generated configurations record the
+  package version in `setup.created_by_version`.
+
 ### Added
 - Dedicated architecture and performance documentation, including controlled
   CPU/NPU/Vulkan/Qwen measurements from the AMD validation machine and an
