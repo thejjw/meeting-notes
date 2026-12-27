@@ -9,6 +9,10 @@ Local-first Korean/English meeting transcription and notes.
   uses `uv` to install and run its required Python 3.12 environment.
 - FFmpeg and FFprobe must be available. The configuration wizard and
   `meeting-notes doctor` report whether they were detected.
+- The CPU quick start uses Codex CLI for summaries. Install it and run
+  `codex login` first. Summarization sends transcript text to the provider.
+  For local processing, run the interactive `configure` wizard and choose
+  Lemonade or disable summarization.
 - The model-transfer scripts described below target Windows PowerShell. They do
   not require administrator privileges.
 
@@ -33,7 +37,7 @@ Takes a recorded meeting audio/video file and produces:
 
 ```bash
 # Install
-uv sync --group dev
+uv sync --locked
 
 # One-time CPU setup (verified runtime + model)
 uv run meeting-notes configure --accept-defaults --provision --yes
@@ -46,6 +50,9 @@ That's it. The pipeline runs: inspect audio → normalize → transcribe → sum
 
 `configure --accept-defaults` alone only writes configuration. Add `--provision` to
 install assets. Large models require `--yes` in non-interactive use.
+If a configuration already exists, `--accept-defaults` stops before downloading.
+Only add `--overwrite` to back up the file and replace it with CPU defaults.
+`--yes` approves downloads, not configuration replacement.
 
 Before transcription and diarization start, `process` prints an estimated wall-clock
 time for each, based on this machine's own history of prior runs with the same
@@ -396,7 +403,7 @@ uv run meeting-notes configure
 # Config only — safe CPU defaults
 uv run meeting-notes configure --accept-defaults
 
-# Config plus verified runtime and model
+# Alternatively, create config plus verified runtime and model in one step
 uv run meeting-notes configure --accept-defaults --provision --yes
 
 # Edit config manually
@@ -846,6 +853,9 @@ An explicit `--config`, `MEETING_NOTES_CONFIG`, or project-local
 `meeting-notes.yaml` may select a different configuration file. Inspect
 `meeting-notes config status` and `meeting-notes config show --resolved` before
 scrubbing.
+
+`doctor --json` and the `models`, `runtime`, `cache`, and `diarization`
+`status --json` commands write JSON to stdout, separate from diagnostics.
 
 For scripts, `uv run meeting-notes config show --json` writes the resolved
 configuration, including defaults, to stdout. Errors go to stderr and return

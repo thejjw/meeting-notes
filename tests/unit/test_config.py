@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import TYPE_CHECKING
 from unittest.mock import patch
 
 import pytest
 import yaml
+from typer.testing import CliRunner
 
+from meeting_notes.cli import app
 from meeting_notes.config import (
     DiarizationConfig,
     MeetingNotesConfig,
@@ -24,6 +27,71 @@ from meeting_notes.configure import (
 )
 from meeting_notes.errors import ConfigNotFoundError, ConfigValidationError
 from meeting_notes.resources import MemoryDetection, SystemDiagnostics
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+
+@pytest.fixture(autouse=True)
+def offline_wizard() -> Iterator[None]:
+    """Keep wizard choices independent of local Lemonade servers."""
+    with (
+        patch("meeting_notes.asr.lemonade.LemonadeASRBackend.is_available", return_value=False),
+        patch(
+            "meeting_notes.summarization.adapters.LemonadeAdapter.is_available", return_value=False
+        ),
+    ):
+        yield
+
+
+def test_defaults_require_explicit_overwrite(tmp_path: Path) -> None:
+    """Download consent must not allow changing an existing configuration."""
+    path = tmp_path / "settings.yaml"
+    original = b"setup: {completed: true, profile: custom}\r\n"
+    path.write_bytes(original)
+    args = ["configure", "--config", str(path), "--accept-defaults", "--yes"]
+    runner = CliRunner()
+    with patch("meeting_notes.configure._provision_config") as provision:
+        result = runner.invoke(app, [*args, "--provision"])
+        assert result.exit_code == 1
+        assert "--overwrite" in result.stderr
+        assert path.read_bytes() == original
+        provision.assert_not_called()
+
+    with patch("meeting_notes.configure.detect_system", return_value=SystemDiagnostics()):
+        result = runner.invoke(app, [*args, "--overwrite"])
+    assert result.exit_code == 0
+    assert "Install the Codex CLI" in result.stderr
+    assert load_config(str(path)).setup.profile == "safe-cpu"
+    (backup,) = tmp_path.glob("settings.yaml.*.bak")
+    assert backup.read_bytes() == original
+
+
+def test_concurrent_setup_preserves_first_config(tmp_path: Path) -> None:
+    """Do not replace a config created while downloads were running."""
+    path = tmp_path / "settings.yaml"
+    path.write_bytes(b"other settings")
+    with pytest.raises(FileExistsError):
+        save_config(MeetingNotesConfig(), path, replace=False)
+    assert path.read_bytes() == b"other settings"
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+@pytest.mark.parametrize("logged_in", [True, False])
+def test_defaults_check_login_without_exposing_output(tmp_path: Path, logged_in: bool) -> None:
+    """A failed login check warns without preventing offline setup."""
+    diag = SystemDiagnostics()
+    diag.tools.codex_available = True
+    with (
+        patch("meeting_notes.configure.detect_system", return_value=diag),
+        patch("meeting_notes.configure._run_command", return_value=(logged_in, "private info")),
+    ):
+        result = CliRunner().invoke(
+            app, ["configure", "--accept-defaults", "--config", str(tmp_path / "test.yaml")]
+        )
+    assert result.exit_code == 0
+    assert ("codex login" in result.stderr) is not logged_in
+    assert "private info" not in result.output
 
 
 class TestConfigModels:

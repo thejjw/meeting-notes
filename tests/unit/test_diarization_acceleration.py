@@ -15,6 +15,7 @@ from meeting_notes.config import MeetingNotesConfig
 from meeting_notes.diarization.acceleration import (
     ROCM_PYANNOTE_VERSION,
     ROCM_TORCH_VERSION,
+    RocmProbe,
     RocmRuntimeError,
     _migrate_runtime_manifest,
     _profile_packages,
@@ -31,6 +32,21 @@ from meeting_notes.rocm_compat import install_windows_rocm_transformers_compatib
 
 def _config(tmp_path: Path) -> MeetingNotesConfig:
     return MeetingNotesConfig(project={"cache_dir": str(tmp_path / "cache")})
+
+
+def test_diarization_status_json(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Status remains parseable when the accelerator is not available."""
+    from meeting_notes.diarization.setup import run_diarization_status
+
+    probe = RocmProbe(state="unsupported", detail="No GPU")
+    with (
+        patch("meeting_notes.diarization.setup.load_config", return_value=_config(tmp_path)),
+        patch("meeting_notes.diarization.setup.probe_rocm", return_value=probe),
+    ):
+        run_diarization_status(output_json=True)
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["rocm"]["state"] == "unsupported"
+    assert payload["model_ready"] is False
 
 
 def test_project_local_diarization_paths(tmp_path: Path) -> None:
@@ -104,10 +120,12 @@ def test_worker_does_not_shadow_third_party_pyannote(tmp_path: Path) -> None:
 def test_probe_reports_eligible_host_without_runtime(tmp_path: Path) -> None:
     config = _config(tmp_path)
     with (
-        patch("meeting_notes.diarization.acceleration.os.name", "nt"),
+        # Keep pathlib on the host OS while exercising the Windows probe.
+        patch("meeting_notes.diarization.acceleration.os") as host_os,
         patch("meeting_notes.diarization.acceleration.platform.machine", return_value="AMD64"),
         patch("meeting_notes.diarization.acceleration._host_hip") as host,
     ):
+        host_os.name = "nt"
         host.return_value = (Path("hipInfo.exe"), "gfx1151", "AMD Radeon 8060S")
         probe = probe_rocm(config)
     assert probe.state == "eligible"

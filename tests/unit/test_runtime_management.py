@@ -448,10 +448,15 @@ def test_enabled_unavailable_diarization_fails_instead_of_silently_skipping(
     config.diarization.enabled = True
     manifest = {"stages": {}}
 
-    with patch(
-        "meeting_notes.diarization.pyannote.PyannoteDiarizationBackend.is_available",
-        return_value=False,
-    ), pytest.raises(DiarizationUnavailableError):
+    with (
+        patch(
+            "meeting_notes.diarization.pyannote.PyannoteDiarizationBackend.is_available",
+            return_value=False,
+        ),
+        patch("meeting_notes.pipeline._module_available", return_value=False),
+        patch("meeting_notes.diarization.setup.resolve_hf_token", return_value=(None, None)),
+        pytest.raises(DiarizationUnavailableError),
+    ):
         _run_diarize(tmp_path, manifest, config)
 
     assert manifest["stages"]["diarize"]["status"] == "failed"

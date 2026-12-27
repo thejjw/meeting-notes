@@ -2,8 +2,14 @@
 
 from __future__ import annotations
 
+from unittest.mock import patch
+
+from meeting_notes import resources
 from meeting_notes.resources import (
     WHISPER_CPP_RESOURCES,
+    CPUDetection,
+    MemoryDetection,
+    SystemDiagnostics,
     check_model_fit,
     detect_system,
     format_diagnostics_table,
@@ -42,8 +48,6 @@ class TestModelFit:
     """Test model fit checking against detected system."""
 
     def test_fit_with_sufficient_ram(self) -> None:
-        from meeting_notes.resources import MemoryDetection, SystemDiagnostics
-
         diag = SystemDiagnostics()
         diag.memory = MemoryDetection(total_ram_gb=128.0, available_ram_gb=100.0)
 
@@ -53,8 +57,6 @@ class TestModelFit:
         assert status == "available"
 
     def test_fit_with_insufficient_ram(self) -> None:
-        from meeting_notes.resources import MemoryDetection, SystemDiagnostics
-
         diag = SystemDiagnostics()
         diag.memory = MemoryDetection(total_ram_gb=2.0, available_ram_gb=1.0)
 
@@ -65,20 +67,33 @@ class TestModelFit:
 
 
 class TestSystemDetection:
-    """Test system detection (may vary by platform)."""
+    """Exercise diagnostic aggregation without inspecting the host."""
 
-    def test_detect_system_returns_diagnostics(self) -> None:
-        diag = detect_system()
-        assert diag.os_name
-        assert diag.architecture
-        assert diag.python_version
-        assert diag.cpu.physical_cores >= 1
-        assert diag.cpu.logical_cores >= 1
-        assert diag.memory.total_ram_gb > 0
+    def test_cuda_takes_priority_over_vulkan(self) -> None:
+        with (
+            patch.object(resources, "platform") as platform,
+            patch.object(resources, "_detect_wsl", return_value=False),
+            patch.object(resources, "_detect_cpu", return_value=CPUDetection()),
+            patch.object(resources, "_detect_memory", return_value=MemoryDetection()),
+            patch.object(resources, "_detect_vulkan", return_value=[{"name": "Integrated"}]),
+            patch.object(resources, "_detect_rocm", return_value=[]),
+            patch.object(
+                resources, "_detect_cuda", return_value=(True, "Discrete, 8192 MiB, 4096 MiB, 550")
+            ),
+            patch.object(resources, "_detect_tool_version", return_value=(False, "")),
+        ):
+            platform.system.return_value = "Linux"
+            diag = detect_system()
+
+        assert diag.platform_label == "linux"
+        assert diag.gpu.backend == "cuda"
+        assert diag.gpu.device_name == "Discrete"
+        assert diag.gpu.vram_gb == 8
+        assert diag.gpu.free_vram_gb == 4
+        assert not diag.tools.whisper_cpp_available
 
     def test_format_diagnostics_table(self) -> None:
-        diag = detect_system()
-        table = format_diagnostics_table(diag)
+        table = format_diagnostics_table(SystemDiagnostics(os_name="Linux"))
         assert "Detected system" in table
         assert "OS:" in table
         assert "CPU:" in table

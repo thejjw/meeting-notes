@@ -390,7 +390,7 @@ def run_diarization_status(*, config_path: str | None = None, output_json: bool 
         "rocm": probe.to_dict(),
     }
     if output_json:
-        console.print_json(json.dumps(payload, indent=2))
+        typer.echo(json.dumps(payload, indent=2))
         return
     console.print("\n[bold]Speaker diarization status[/bold]\n")
     console.print(f"  Device: {payload['device']}")

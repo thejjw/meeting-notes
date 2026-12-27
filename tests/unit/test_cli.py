@@ -5,10 +5,13 @@ from __future__ import annotations
 import json
 import tomllib
 from pathlib import Path
+from unittest.mock import patch
 
+import pytest
 from typer.testing import CliRunner
 
 from meeting_notes.cli import app
+from meeting_notes.resources import SystemDiagnostics
 
 runner = CliRunner()
 
@@ -81,6 +84,12 @@ class TestCLIBasic:
         assert result.exit_code != 0
 
 
+@pytest.fixture
+def no_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # An explicit environment path prevents fallback to project and user settings.
+    monkeypatch.setenv("MEETING_NOTES_CONFIG", str(tmp_path / "missing.yaml"))
+
+
 class TestCLIConfigCommands:
     """Test config subcommands."""
 
@@ -104,25 +113,63 @@ class TestCLIConfigCommands:
         result = runner.invoke(app, ["config", "show", "--json", "--config", str(path)])
         assert result.exit_code == 1
         assert not result.stdout
-        assert "finish setup" in " ".join(result.output.split())
+        assert "finish setup" in " ".join(result.stderr.split())
 
+    @pytest.mark.usefixtures("no_config")
     def test_config_status_no_config(self) -> None:
         result = runner.invoke(app, ["config", "status"])
-        # Should not crash, even without config
-        assert result.exit_code == 0 or "No configuration" in result.output
+        assert result.exit_code == 0
+        assert "No configuration found" in result.stderr
 
 
+@pytest.mark.usefixtures("no_config")
 class TestCLIDoctor:
     """Test doctor command."""
 
     def test_doctor_runs(self) -> None:
-        result = runner.invoke(app, ["doctor"])
+        with patch("meeting_notes.configure.detect_system", return_value=SystemDiagnostics()):
+            result = runner.invoke(app, ["doctor"])
         assert result.exit_code == 0
         assert "Detected system" in result.output
 
     def test_doctor_json(self) -> None:
-        result = runner.invoke(app, ["doctor", "--json"])
+        diag = SystemDiagnostics(os_name="Linux")
+        diag.cpu.model_name = "회의 CPU " * 20
+        with patch("meeting_notes.configure.detect_system", return_value=diag):
+            result = runner.invoke(app, ["doctor", "--json"])
         assert result.exit_code == 0
+        data = json.loads(result.stdout)
+        assert data["cpu"]["model"] == diag.cpu.model_name
+        assert data["configuration"]["configured"] is False
+        assert "No valid configuration" in data["configuration"]["config_error"]
+
+
+@pytest.mark.parametrize(
+    ("command", "probe", "inventory"),
+    [
+        ("models", "meeting_notes.models.model_statuses", [{"model": "tiny", "verified": True}]),
+        ("runtime", "meeting_notes.runtime.installed_runtimes", [{"backend": "cpu"}]),
+        ("cache", "meeting_notes.storage.cache_inventory", {"project": {"root": "회의"}}),
+    ],
+)
+def test_inventory_json(
+    tmp_path: Path, command: str, probe: str, inventory: object
+) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text("setup: {completed: true}", encoding="utf-8")
+    with patch(probe, return_value=inventory):
+        result = runner.invoke(app, [command, "status", "--json", "--config", str(path)])
+    assert result.exit_code == 0
+    assert json.loads(result.stdout) == inventory
+
+
+@pytest.mark.usefixtures("no_config")
+@pytest.mark.parametrize("command", ["models", "runtime", "cache"])
+def test_inventory_json_missing_config(command: str) -> None:
+    result = runner.invoke(app, [command, "status", "--json"])
+    assert result.exit_code == 1
+    assert not result.stdout
+    assert "No valid configuration" in " ".join(result.stderr.split())
 
 
 class TestCLIModels:
@@ -138,6 +185,7 @@ class TestCLIModels:
 class TestCLIProcess:
     """Test process command."""
 
+    @pytest.mark.usefixtures("no_config")
     def test_process_no_config_fails(self) -> None:
         # Without config, process should fail with config error
         result = runner.invoke(app, ["process", "test.m4a", "--dry-run"])

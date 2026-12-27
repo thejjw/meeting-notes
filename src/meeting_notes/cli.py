@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 import typer
 from rich.console import Console
 
 from meeting_notes import __version__
 from meeting_notes.artifacts import WHISPER_CPP_VERSION
+from meeting_notes.errors import ConfigurationError
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 app = typer.Typer(
     name="meeting-notes",
@@ -18,6 +23,16 @@ app = typer.Typer(
     rich_markup_mode="rich",
 )
 console = Console(stderr=True)
+
+
+@contextmanager
+def _status_errors() -> Iterator[None]:
+    """Keep configuration failures out of piped status output."""
+    try:
+        yield
+    except ConfigurationError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
 
 
 def _version_callback(value: bool) -> None:
@@ -51,6 +66,9 @@ def configure(
     accept_defaults: Annotated[
         bool, typer.Option("--accept-defaults", help="Non-interactive safe CPU defaults.")
     ] = False,
+    overwrite: Annotated[
+        bool, typer.Option("--overwrite", help="Allow --accept-defaults to replace a config.")
+    ] = False,
     show_detected: Annotated[
         bool, typer.Option("--show-detected", help="Show diagnostics without writing config.")
     ] = False,
@@ -70,6 +88,7 @@ def configure(
     run_configure(
         config_path=config_path,
         accept_defaults=accept_defaults,
+        overwrite=overwrite,
         show_detected=show_detected,
         no_configure=no_configure,
         provision=provision,
@@ -188,7 +207,8 @@ def models_status(
     """Show model download status."""
     from meeting_notes.configure import run_models_status
 
-    run_models_status(output_json=output_json, config_path=config_path)
+    with _status_errors():
+        run_models_status(output_json=output_json, config_path=config_path)
 
 
 @models_app.command("info")
@@ -242,7 +262,8 @@ def runtime_status(
     """Show managed runtime installations."""
     from meeting_notes.configure import run_runtime_status
 
-    run_runtime_status(output_json=output_json, config_path=config_path)
+    with _status_errors():
+        run_runtime_status(output_json=output_json, config_path=config_path)
 
 
 @runtime_app.command("install")
@@ -273,7 +294,8 @@ def cache_status(
     """Show project-local and legacy meeting-notes cache usage."""
     from meeting_notes.configure import run_cache_status
 
-    run_cache_status(config_path=config_path, output_json=output_json)
+    with _status_errors():
+        run_cache_status(config_path=config_path, output_json=output_json)
 
 
 @cache_app.command("migrate")
@@ -384,7 +406,8 @@ def diarization_status(
     """Show model, project-local storage, and ROCm readiness."""
     from meeting_notes.diarization.setup import run_diarization_status
 
-    run_diarization_status(config_path=config_path, output_json=output_json)
+    with _status_errors():
+        run_diarization_status(config_path=config_path, output_json=output_json)
 
 
 @diarization_app.command("remove-runtime")

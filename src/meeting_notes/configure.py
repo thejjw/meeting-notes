@@ -27,6 +27,7 @@ from meeting_notes.config import (
 from meeting_notes.errors import ConfigNotFoundError, ConfigValidationError
 from meeting_notes.resources import (
     SystemDiagnostics,
+    _run_command,
     check_model_fit,
     detect_system,
     format_diagnostics_table,
@@ -50,8 +51,11 @@ def run_configure(
     no_configure: bool = False,
     provision: bool = False,
     yes: bool = False,
+    overwrite: bool = False,
 ) -> None:
     """Run the configuration wizard or create safe defaults."""
+    if overwrite and not accept_defaults:
+        raise typer.BadParameter("--overwrite requires --accept-defaults.")
     if no_configure:
         console.print(
             "[red]Configuration required. Run 'meeting-notes configure' "
@@ -89,7 +93,7 @@ def run_configure(
         return
 
     if accept_defaults:
-        _create_safe_defaults(config_path, provision=provision, yes=yes)
+        _create_safe_defaults(config_path, provision=provision, yes=yes, overwrite=overwrite)
         return
 
     if not _is_tty():
@@ -103,13 +107,42 @@ def run_configure(
     _run_interactive_wizard(config_path)
 
 
+def _check_codex_login(diag: SystemDiagnostics) -> None:
+    """Warn before setup without sending a prompt or displaying credential details."""
+    if not diag.tools.codex_available:
+        console.print("Install the Codex CLI and run `codex login` before summarizing.")
+    elif not _run_command(["codex", "login", "status"], timeout=5.0)[0]:
+        console.print("Could not confirm Codex login. Run `codex login` before summarizing.")
+
+
+def _save_setup(config: MeetingNotesConfig, target: Path, *, overwrite: bool) -> None:
+    """Protect configs created by another process during provisioning."""
+    try:
+        save_config(config, target, replace=overwrite)
+    except FileExistsError as exc:
+        typer.echo(f"Configuration already exists: {target}. No settings changed.", err=True)
+        raise typer.Exit(1) from exc
+
+
 def _create_safe_defaults(
-    config_path: str | None = None, *, provision: bool = False, yes: bool = False
+    config_path: str | None = None,
+    *,
+    provision: bool = False,
+    yes: bool = False,
+    overwrite: bool = False,
 ) -> None:
     """Create a safe CPU-only configuration without interaction."""
     target = Path(config_path) if config_path else DEFAULT_CONFIG_PATH
+    if target.exists() and not overwrite:
+        typer.echo(
+            f"Configuration already exists: {target}. "
+            "Use --overwrite to back it up and replace it with defaults.",
+            err=True,
+        )
+        raise typer.Exit(1)
 
     diag = detect_system()
+    _check_codex_login(diag)
     config = MeetingNotesConfig(
         setup=SetupConfig(
             completed=True,
@@ -124,7 +157,11 @@ def _create_safe_defaults(
 
     if provision:
         _provision_config(config, yes=yes)
-    save_config(config, target)
+    if overwrite and target.exists():
+        backup = target.with_suffix(f".yaml.{target.stat().st_mtime_ns}.bak")
+        shutil.copy2(target, backup)
+        console.print(f"[dim]Backup saved: {backup}[/dim]")
+    _save_setup(config, target, overwrite=overwrite)
     console.print(f"[green]Safe CPU configuration written to: {target}[/green]")
     if provision:
         console.print(
@@ -462,7 +499,11 @@ def _run_interactive_wizard(config_path: str | None = None) -> None:
     console.print(f"  Config path: {target}")
     console.print()
 
-    if not typer.confirm("Save this configuration?", default=True):
+    if config.summarization.enabled and config.summarization.backend == "codex":
+        _check_codex_login(diag)
+    exists = target.exists()
+    prompt = "Replace existing configuration?" if exists else "Save this configuration?"
+    if not typer.confirm(prompt, default=not exists):
         console.print("[yellow]Configuration cancelled.[/yellow]")
         raise typer.Exit(0)
 
@@ -500,7 +541,7 @@ def _run_interactive_wizard(config_path: str | None = None) -> None:
         )
         raise typer.Exit(1) from exc
 
-    save_config(config, target)
+    _save_setup(config, target, overwrite=exists)
     console.print(f"[green]Configuration saved to: {target}[/green]")
     if provision_model and (provision_runtime or config.runtime.asr_backend == "lemonade"):
         console.print("\nRuntime and transcription model verified.")
@@ -749,14 +790,7 @@ def config_edit_cmd(config_path: str | None = None) -> None:
 
 def config_reset_cmd(config_path: str | None = None) -> None:
     """Reset configuration to safe defaults."""
-    target = Path(config_path) if config_path else DEFAULT_CONFIG_PATH
-
-    if target.exists():
-        backup = target.with_suffix(f".yaml.{target.stat().st_mtime_ns}.bak")
-        backup.write_text(target.read_text(encoding="utf-8"), encoding="utf-8")
-        console.print(f"[dim]Backup saved: {backup}[/dim]")
-
-    _create_safe_defaults(config_path)
+    _create_safe_defaults(config_path, overwrite=True)
 
 
 def _configured_checks(config_path: str | None) -> dict[str, object]:
@@ -1175,7 +1209,7 @@ def run_doctor(
         payload["configuration"] = configured
         if smoke is not None:
             payload["smoke_test"] = smoke
-        console.print_json(json.dumps(payload, indent=2))
+        typer.echo(json.dumps(payload, indent=2))
     else:
         console.print(format_diagnostics_table(diag))
         console.print()
@@ -1590,7 +1624,7 @@ def run_models_status(output_json: bool = False, config_path: str | None = None)
     config = load_config(config_path)
     statuses = model_statuses(cache_dir=project_cache_root(config))
     if output_json:
-        console.print_json(json.dumps(statuses, indent=2))
+        typer.echo(json.dumps(statuses, indent=2))
         return
     table = Table(title="Managed GGML Models")
     table.add_column("Model")
@@ -1719,7 +1753,7 @@ def run_runtime_status(output_json: bool = False, config_path: str | None = None
     config = load_config(config_path)
     runtimes = installed_runtimes(cache_dir=project_cache_root(config))
     if output_json:
-        console.print_json(json.dumps(runtimes, indent=2))
+        typer.echo(json.dumps(runtimes, indent=2))
         return
     if not runtimes:
         console.print("[yellow]No managed whisper.cpp runtimes installed.[/yellow]")
@@ -1786,7 +1820,7 @@ def run_cache_status(*, config_path: str | None = None, output_json: bool = Fals
     config = load_config(config_path)
     inventory = cache_inventory(config)
     if output_json:
-        console.print_json(json.dumps(inventory, indent=2))
+        typer.echo(json.dumps(inventory, indent=2))
         return
     console.print("\n[bold]meeting-notes cache status[/bold]\n")
     for label in ("project", "legacy"):

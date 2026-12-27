@@ -548,11 +548,8 @@ def load_config(explicit_path: str | None = None) -> MeetingNotesConfig:
     return config
 
 
-def save_config(config: MeetingNotesConfig, path: Path) -> None:
-    """Atomically save configuration to disk.
-
-    Writes to a temp file, validates, then renames for atomicity.
-    """
+def save_config(config: MeetingNotesConfig, path: Path, *, replace: bool = True) -> None:
+    """Publish a complete configuration, optionally refusing to replace an existing file."""
     path.parent.mkdir(parents=True, exist_ok=True)
     data = config.model_dump()
     content = yaml.dump(data, default_flow_style=False, allow_unicode=True, sort_keys=False)
@@ -560,14 +557,15 @@ def save_config(config: MeetingNotesConfig, path: Path) -> None:
     # Atomic write: temp file + rename
     fd, tmp_path = tempfile.mkstemp(dir=path.parent, suffix=".tmp", prefix="config.")
     try:
-        os.write(fd, content.encode("utf-8"))
-        os.close(fd)
-        # os.replace is atomic on the same filesystem and replaces an existing
-        # destination on both Windows and POSIX.
-        os.replace(tmp_path, path)
-    except Exception:
-        with suppress(OSError):
-            os.close(fd)
-        with suppress(OSError):
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(content.encode("utf-8"))
+        if replace:
+            os.replace(tmp_path, path)
+        elif os.name == "nt":
+            # Windows rename refuses an existing destination; POSIX rename replaces it.
+            os.rename(tmp_path, path)
+        else:
+            os.link(tmp_path, path)
+    finally:
+        with suppress(FileNotFoundError):
             os.unlink(tmp_path)
-        raise
