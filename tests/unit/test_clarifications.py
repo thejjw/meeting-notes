@@ -187,7 +187,7 @@ class TestApplyClarifications:
             }
 
         monkeypatch.setattr(
-            "meeting_notes.pipeline._summarize_transcript", fake_summarize_transcript
+            "meeting_notes.pipeline.summarize_transcript", fake_summarize_transcript
         )
 
     def test_glossary_direction_and_category_gate(

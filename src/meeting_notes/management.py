@@ -42,9 +42,7 @@ def _target_config_path(config_path: str | None) -> Path:
     return resolved
 
 
-def install_whisper_runtime(
-    config: MeetingNotesConfig, version: str = WHISPER_CPP_VERSION
-) -> Path:
+def install_whisper_runtime(config: MeetingNotesConfig, version: str = WHISPER_CPP_VERSION) -> Path:
     """Install the selected whisper.cpp runtime and record its executable."""
     from meeting_notes.runtime import install_cpu, install_cuda, install_vulkan
 
@@ -74,10 +72,10 @@ def install_whisper_model(
     if metadata is None:
         raise RuntimeError(f"No managed GGML artifact for model '{config.asr.model}'.")
     threshold = config.resources.large_download_confirmation_mib * 1024 * 1024
-    is_large = int(metadata["size"]) >= threshold
+    is_large = metadata["size"] >= threshold
     if is_large and not yes:
         if interactive and typer.confirm(
-            f"{config.asr.model} is {int(metadata['size']) / 1024**3:.1f} GiB. Download it?",
+            f"{config.asr.model} is {metadata['size'] / 1024**3:.1f} GiB. Download it?",
             default=False,
         ):
             pass
@@ -138,7 +136,10 @@ def install_lemonade_asr(
 
         def report_progress(event: dict[str, object]) -> None:
             nonlocal last_bucket
-            percent = int(float(event.get("percent") or 0))
+            progress = event.get("percent") or 0
+            if not isinstance(progress, (int, float, str)):
+                raise TypeError("Lemonade download percentage must be numeric.")
+            percent = int(float(progress))
             bucket = percent // 10
             if bucket != last_bucket or event.get("event") == "complete":
                 last_bucket = bucket
@@ -326,9 +327,9 @@ def run_models_download(
     if metadata is None:
         console.print(f"[red]Unknown model '{model}'.[/red]")
         raise typer.Exit(2)
-    if int(metadata["size"]) >= 1024**3 and not yes:
+    if metadata["size"] >= 1024**3 and not yes:
         console.print(
-            f"[yellow]{model} is {int(metadata['size']) / 1024**3:.1f} GiB. "
+            f"[yellow]{model} is {metadata['size'] / 1024**3:.1f} GiB. "
             "Rerun with --yes to confirm.[/yellow]"
         )
         raise typer.Exit(1)
@@ -438,18 +439,10 @@ def run_cache_status(*, config_path: str | None = None, output_json: bool = Fals
     console.print("\n[bold]meeting-notes cache status[/bold]\n")
     for label in ("project", "legacy"):
         section = inventory[label]
-        if not isinstance(section, dict):
-            continue
-        console.print(f"  {label.title()}: {section.get('root')}")
-        console.print(f"    Total: {int(section.get('total_bytes', 0)) / (1024**3):.2f} GiB")
-        values = section.get("sections")
-        if isinstance(values, dict):
-            for name in ("models", "runtimes", "diarization"):
-                value = values.get(name)
-                if isinstance(value, dict):
-                    console.print(
-                        f"    {name}: {int(value.get('bytes', 0)) / (1024**2):.1f} MiB"
-                    )
+        console.print(f"  {label.title()}: {section['root']}")
+        console.print(f"    Total: {section['total_bytes'] / (1024**3):.2f} GiB")
+        for name, value in section["sections"].items():
+            console.print(f"    {name}: {value['bytes'] / (1024**2):.1f} MiB")
 
 
 def run_cache_migrate(*, config_path: str | None = None, yes: bool = False) -> None:
@@ -458,9 +451,7 @@ def run_cache_migrate(*, config_path: str | None = None, yes: bool = False) -> N
 
     config = load_config(config_path)
     target = _target_config_path(config_path)
-    before = cache_inventory(config)
-    legacy = before.get("legacy")
-    legacy_bytes = int(legacy.get("total_bytes", 0)) if isinstance(legacy, dict) else 0
+    legacy_bytes = cache_inventory(config)["legacy"]["total_bytes"]
     console.print("\n[bold]Project-local cache migration[/bold]")
     console.print(f"  Destination: {project_cache_root(config)}")
     console.print(f"  Legacy storage detected: {legacy_bytes / (1024**3):.2f} GiB")
@@ -472,16 +463,14 @@ def run_cache_migrate(*, config_path: str | None = None, yes: bool = False) -> N
     result = migrate_legacy_cache(config, target)
     console.print("[green]Project-local cache migration completed.[/green]")
     console.print(f"  Project cache: {result['project_cache']}")
-    console.print(
-        f"  Removed legacy data: {int(result['removed_legacy_bytes']) / (1024**3):.2f} GiB"
-    )
-    unknown = result.get("unknown_legacy_models")
-    if isinstance(unknown, list) and unknown:
+    console.print(f"  Removed legacy data: {result['removed_legacy_bytes'] / (1024**3):.2f} GiB")
+    unknown = result["unknown_legacy_models"]
+    if unknown:
         console.print("[yellow]Unrecognized legacy model files were retained:[/yellow]")
         for path in unknown:
             console.print(f"  {path}")
-    unknown_runtime = result.get("unknown_legacy_runtime_files")
-    if isinstance(unknown_runtime, list) and unknown_runtime:
+    unknown_runtime = result["unknown_legacy_runtime_files"]
+    if unknown_runtime:
         console.print("[yellow]Unrecognized legacy runtime files were retained:[/yellow]")
         for path in unknown_runtime:
             console.print(f"  {path}")

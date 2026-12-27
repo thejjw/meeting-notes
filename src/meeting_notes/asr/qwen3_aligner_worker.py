@@ -4,9 +4,6 @@ This file imports only the project's pure-stdlib ROCm compatibility helper so
 the project-managed native-Windows ROCm environment can execute it directly.
 """
 
-# Qwen's processor methods are dynamic custom APIs supplied by Transformers.
-# pyright: reportUnknownVariableType=false, reportUnknownMemberType=false, reportUnknownArgumentType=false, reportUnknownLambdaType=false, reportAttributeAccessIssue=false, reportMissingTypeStubs=false, reportPrivateImportUsage=false
-
 from __future__ import annotations
 
 import json
@@ -14,8 +11,54 @@ import sys
 import threading
 import time
 import traceback
+from importlib import import_module
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import KeysView
+    from typing import Protocol, TypedDict
+
+    import numpy as np
+    import torch
+    from numpy.typing import NDArray
+
+    class _Inputs(Protocol):
+        def keys(self) -> KeysView[str]: ...
+        def __getitem__(self, key: str) -> torch.Tensor: ...
+        def to(self, device: torch.device, dtype: torch.dtype) -> _Inputs: ...
+
+    class _Word(TypedDict):
+        text: str
+        start_time: float
+        end_time: float
+
+    class _Processor(Protocol):
+        def prepare_forced_aligner_inputs(
+            self, *, audio: NDArray[np.float32], transcript: str, language: str
+        ) -> tuple[_Inputs, list[list[str]]]: ...
+        def decode_forced_alignment(
+            self,
+            *,
+            logits: torch.Tensor,
+            input_ids: torch.Tensor,
+            word_lists: list[list[str]],
+            timestamp_token_id: int,
+        ) -> list[list[_Word]]: ...
+
+    class _Config(Protocol):
+        timestamp_token_id: int
+
+    class _Output(Protocol):
+        logits: torch.Tensor
+
+    class _Model(Protocol):
+        device: torch.device
+        dtype: torch.dtype
+        config: _Config
+
+        def compile(self) -> None: ...
+        def __call__(self, **inputs: torch.Tensor) -> _Output: ...
 
 _SOURCE_ROOT = Path(__file__).resolve().parents[2]
 if str(_SOURCE_ROOT) not in sys.path:
@@ -36,9 +79,10 @@ def _memory_sampler(stop: threading.Event, peak: list[int]) -> None:
         peak[0] = max(peak[0], process.memory_info().rss)
 
 
-def _load_audio(path: str) -> Any:
-    import soundfile
-
+def _load_audio(path: str) -> NDArray[np.float32]:
+    soundfile = import_module("soundfile")
+    samples: NDArray[np.float32]
+    sample_rate: int
     samples, sample_rate = soundfile.read(path, dtype="float32", always_2d=False)
     if sample_rate != 16_000:
         raise ValueError(f"Qwen alignment input must be 16 kHz; got {sample_rate} Hz.")
@@ -51,15 +95,15 @@ def _run(request: dict[str, Any]) -> dict[str, Any]:
     import torch
 
     install_windows_rocm_transformers_compatibility(torch)
-    from transformers import AutoModelForTokenClassification, AutoProcessor
+    transformers = import_module("transformers")
 
     if not torch.distributed.is_available():
-        import transformers.core_model_loading as core_model_loading
+        core_model_loading = import_module("transformers.core_model_loading")
 
         class UnavailableDTensor:
             pass
 
-        core_model_loading.DTensor = UnavailableDTensor
+        vars(core_model_loading)["DTensor"] = UnavailableDTensor
 
     if not torch.cuda.is_available() or not torch.version.hip:
         raise RuntimeError("ROCm PyTorch cannot access an AMD GPU.")
@@ -68,8 +112,10 @@ def _run(request: dict[str, Any]) -> dict[str, Any]:
     dtype = torch.bfloat16
 
     load_started = time.perf_counter()
-    processor = AutoProcessor.from_pretrained(request["aligner_path"], local_files_only=True)
-    model = AutoModelForTokenClassification.from_pretrained(
+    processor: _Processor = transformers.AutoProcessor.from_pretrained(
+        request["aligner_path"], local_files_only=True
+    )
+    model: _Model = transformers.AutoModelForTokenClassification.from_pretrained(
         request["aligner_path"],
         local_files_only=True,
         dtype=dtype,

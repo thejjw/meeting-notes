@@ -10,8 +10,8 @@ import pytest
 from meeting_notes.config import MeetingNotesConfig
 from meeting_notes.pipeline import (
     _format_local_summary_transcript,
-    _format_summary_transcript,
     _run_summarize,
+    format_summary_transcript,
 )
 from meeting_notes.summarization.adapters import (
     ClaudeCodeAdapter,
@@ -224,7 +224,7 @@ def test_claude_effort_is_recorded_in_provenance() -> None:
 
 
 def test_summary_transcript_includes_stable_evidence_ids() -> None:
-    formatted = _format_summary_transcript(
+    formatted = format_summary_transcript(
         [
             {
                 "id": "seg-000123",

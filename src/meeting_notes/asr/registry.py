@@ -30,7 +30,7 @@ class ConfiguredASRBackend:
 
     backend: ASRBackend
     transcribe_kwargs: dict[str, Any]
-    runtime_identity: dict[str, Any] = field(default_factory=dict)
+    runtime_identity: dict[str, Any] = field(default_factory=dict[str, Any])
 
     def check_readiness(self, *, allow_provision: bool = False) -> ASRReadiness:
         readiness = self.backend.check_readiness(
@@ -116,7 +116,7 @@ def get_backend(name: str, **kwargs: object) -> ASRBackend:
     if name not in _registry:
         raise ValueError(f"Unknown ASR backend: '{name}'. Available: {', '.join(_registry.keys())}")
 
-    return _registry[name](**kwargs)  # type: ignore[call-arg]
+    return _registry[name](**kwargs)
 
 
 def list_backends() -> list[str]:

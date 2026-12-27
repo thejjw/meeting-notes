@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 import structlog
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from pathlib import Path
 
 log = structlog.get_logger()
@@ -89,7 +90,7 @@ def sanitize_short_title(
 
 
 def resolve_date(
-    summary: dict | None,
+    summary: Mapping[str, object] | None,
     media_creation_time: str = "",
     source_mtime: float = 0.0,
     source_order: list[str] | None = None,

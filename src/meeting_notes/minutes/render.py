@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import structlog
 
@@ -13,7 +13,7 @@ log = structlog.get_logger()
 
 
 def render_minutes(
-    summary: dict,
+    summary: dict[str, Any],
     *,
     source_filename: str = "",
     duration_timestamp: str = "",
@@ -36,7 +36,6 @@ def render_minutes(
     """
     title = summary.get("title", "Meeting Notes")
     date = summary.get("meeting_date") or unknown_value_text
-    summary.get("short_title", "")
 
     # Title
     doc_title = title_template.format(date=date, title=title)

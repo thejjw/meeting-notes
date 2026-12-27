@@ -228,7 +228,7 @@ def run_command_background(
 
 def format_command_display(args: list[str]) -> str:
     """Format command for display in logs, escaping special characters."""
-    parts = []
+    parts: list[str] = []
     for arg in args:
         if any(c in arg for c in " \t\n\"'\\|&;<>"):
             escaped = arg.replace("\\", "\\\\").replace('"', '\\"')

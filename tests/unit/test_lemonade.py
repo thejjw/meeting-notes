@@ -16,7 +16,7 @@ from meeting_notes.audio.chunk import AudioChunk
 from meeting_notes.config import MeetingNotesConfig
 from meeting_notes.configure import _build_backend_options
 from meeting_notes.management import install_lemonade_asr, install_lemonade_summarizer
-from meeting_notes.pipeline import _merge_asr_chunks, _transcription_chunks
+from meeting_notes.pipeline import _transcription_chunks, merge_asr_chunks
 from meeting_notes.resources import SystemDiagnostics
 from meeting_notes.summarization.adapters import LemonadeAdapter
 from meeting_notes.timing import build_time_estimate_lines
@@ -371,7 +371,7 @@ def test_chunk_results_merge_to_absolute_timestamps_and_remove_overlap() -> None
         device="npu",
     )
 
-    merged = _merge_asr_chunks(list(zip(chunks, [first, second], strict=True)))
+    merged = merge_asr_chunks(list(zip(chunks, [first, second], strict=True)))
 
     assert [(item.id, item.start, item.text) for item in merged.segments] == [
         ("seg-000000", 8, "before boundary"),

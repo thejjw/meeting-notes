@@ -2,11 +2,31 @@
 
 from __future__ import annotations
 
+from importlib import import_module
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import structlog
 
 from meeting_notes.vad.base import VADBackend, VADSegment
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from typing import Protocol
+
+    import numpy as np
+    from numpy.typing import NDArray
+
+    class _Input(Protocol):
+        name: str
+
+    class _Session(Protocol):
+        def get_inputs(self) -> Sequence[_Input]: ...
+        def run(
+            self,
+            output_names: None,
+            input_feed: dict[str, NDArray[np.float32 | np.float64] | NDArray[np.int64]],
+        ) -> Sequence[NDArray[np.float32]]: ...
 
 log = structlog.get_logger()
 
@@ -20,7 +40,7 @@ class SileroVADBackend(VADBackend):
 
     def __init__(self, model_path: str | None = None) -> None:
         self._model_path = model_path
-        self._model = None
+        self._model: _Session | None = None
 
     @property
     def name(self) -> str:
@@ -28,7 +48,7 @@ class SileroVADBackend(VADBackend):
 
     def is_available(self) -> bool:
         try:
-            import onnxruntime  # noqa: F401
+            import_module("onnxruntime")
             return True
         except ImportError:
             return False
@@ -39,7 +59,7 @@ class SileroVADBackend(VADBackend):
             return
 
         try:
-            import onnxruntime as ort
+            ort = import_module("onnxruntime")
 
             model_path = self._model_path
             if not model_path:

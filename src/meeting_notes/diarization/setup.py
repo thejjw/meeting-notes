@@ -9,13 +9,15 @@ import sys
 import tempfile
 import webbrowser
 from datetime import UTC, datetime
+from importlib import import_module
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
+from typing import Protocol
 
 import typer
 from rich.console import Console
 
-from meeting_notes.config import MeetingNotesConfig, _resolve_config_path, load_config, save_config
+from meeting_notes.config import MeetingNotesConfig, load_config, resolve_config_path, save_config
 from meeting_notes.diarization.acceleration import (
     ROCM_DOWNLOAD_MIB,
     ROCM_INSTALLED_MIB,
@@ -31,6 +33,17 @@ from meeting_notes.diarization.acceleration import (
 from meeting_notes.storage import legacy_user_cache_root, project_cache_root
 
 console = Console(stderr=True)
+
+
+class _SnapshotDownload(Protocol):
+    def __call__(
+        self,
+        *,
+        repo_id: str,
+        token: str | None,
+        dry_run: bool = False,
+        local_dir: Path | None = None,
+    ) -> list[object] | str: ...
 
 
 class DiarizationSetupError(RuntimeError):
@@ -150,7 +163,7 @@ def run_diarization_setup(
         )
 
     selected_acceleration = acceleration or config.diarization.device
-    if selected_acceleration not in {"cpu", "rocm-hybrid"}:
+    if selected_acceleration != "cpu" and selected_acceleration != "rocm-hybrid":
         raise DiarizationSetupError(
             "Diarization setup acceleration must be 'cpu' or 'rocm-hybrid'."
         )
@@ -169,7 +182,7 @@ def run_diarization_setup(
     repo_id = config.diarization.model
     destination = managed_diarization_dir(repo_id, config)
     config_file = destination / "config.yaml"
-    resolved_config_path = _resolve_config_path(config_path)
+    resolved_config_path = resolve_config_path(config_path)
     if resolved_config_path is None:
         raise DiarizationSetupError("No writable active configuration was found.")
 
@@ -247,8 +260,10 @@ def run_diarization_setup(
         return
 
     try:
-        from huggingface_hub import HfApi, login, snapshot_download
+        from huggingface_hub import HfApi, login
         from huggingface_hub.errors import GatedRepoError, HfHubHTTPError
+
+        snapshot_download: _SnapshotDownload = import_module("huggingface_hub").snapshot_download
     except ImportError:
         raise DiarizationSetupError(
             "huggingface_hub is unavailable. Run: uv sync --extra diarization"
@@ -378,15 +393,18 @@ def run_diarization_status(*, config_path: str | None = None, output_json: bool 
         else default_runtime_dir(config)
     )
     probe = probe_rocm(config)
+    model_bytes = directory_size(model) if model else 0
+    runtime_bytes = directory_size(runtime)
+    total_bytes = directory_size(root) + runtime_bytes
     payload = {
         "device": config.diarization.device,
         "cache_root": str(root),
         "model_path": str(model) if model else None,
         "model_ready": bool(model and _valid_model(model)),
-        "model_bytes": directory_size(model) if model else 0,
+        "model_bytes": model_bytes,
         "rocm_gpu_runtime_path": str(runtime),
-        "runtime_bytes": directory_size(runtime),
-        "total_bytes": directory_size(root) + directory_size(runtime),
+        "runtime_bytes": runtime_bytes,
+        "total_bytes": total_bytes,
         "rocm": probe.to_dict(),
     }
     if output_json:
@@ -397,10 +415,10 @@ def run_diarization_status(*, config_path: str | None = None, output_json: bool 
     console.print(f"  Project cache: {root}")
     console.print(
         f"  Model: {'ready' if payload['model_ready'] else 'not ready'} "
-        f"({payload['model_bytes'] / (1024**2):.1f} MiB)"
+        f"({model_bytes / (1024**2):.1f} MiB)"
     )
-    console.print(f"  ROCm runtime: {probe.state} ({payload['runtime_bytes'] / (1024**3):.2f} GiB)")
-    console.print(f"  Total diarization storage: {payload['total_bytes'] / (1024**3):.2f} GiB")
+    console.print(f"  ROCm runtime: {probe.state} ({runtime_bytes / (1024**3):.2f} GiB)")
+    console.print(f"  Total diarization storage: {total_bytes / (1024**3):.2f} GiB")
     console.print(f"  Detail: {probe.detail}")
     if config.diarization.device == "cpu" and probe.state in {"eligible", "ready"}:
         console.print(
@@ -412,7 +430,7 @@ def run_diarization_status(*, config_path: str | None = None, output_json: bool 
 def run_diarization_runtime_remove(*, config_path: str | None = None, yes: bool = False) -> None:
     """Remove the configured project-local ROCm runtime and select CPU."""
     config = load_config(config_path)
-    resolved_config = _resolve_config_path(config_path)
+    resolved_config = resolve_config_path(config_path)
     if resolved_config is None:
         raise DiarizationSetupError("No writable active configuration was found.")
     root = (project_cache_root(config) / "runtimes").resolve()

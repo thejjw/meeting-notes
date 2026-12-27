@@ -9,7 +9,7 @@ import shutil
 from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 import typer
 import yaml
@@ -17,9 +17,10 @@ from rich.console import Console
 
 from meeting_notes.config import MeetingNotesConfig, load_config
 from meeting_notes.jobs import atomic_write_text, file_sha256, load_manifest, save_manifest
+from meeting_notes.json_types import is_dict, is_list
 from meeting_notes.minutes.render import render_minutes
 from meeting_notes.naming import generate_filenames, resolve_date, sanitize_short_title
-from meeting_notes.pipeline import _format_summary_transcript
+from meeting_notes.pipeline import format_summary_transcript
 from meeting_notes.publication import (
     managed_files,
     publication_paths,
@@ -118,21 +119,29 @@ def build_template(job_dir: Path, preserved_names: dict[str, str] | None = None)
     }
 
 
-def _read_names(path: Path) -> dict[str, str]:
+def _is_mapping(value: object) -> TypeGuard[dict[object, object]]:
+    return isinstance(value, dict)
+
+
+def _read_map(path: Path) -> dict[object, object]:
     try:
         value = yaml.safe_load(path.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as error:
         raise SpeakerMapError(f"Malformed speaker map {path}: {error}") from error
-    if not isinstance(value, dict):
+    if not _is_mapping(value):
         raise SpeakerMapError(f"Speaker map must be a YAML mapping: {path}")
+    return value
+
+
+def _read_names(value: dict[object, object]) -> dict[str, str]:
     source = value.get("speakers", value)
-    if not isinstance(source, dict):
+    if not _is_mapping(source):
         raise SpeakerMapError("The 'speakers' value must be a mapping.")
     names: dict[str, str] = {}
     for speaker_id, entry in source.items():
         if speaker_id in {"version", "job_id", "transcript_sha256"}:
             continue
-        if isinstance(entry, dict):
+        if _is_mapping(entry):
             entry = entry.get("name", "")
         if entry is None:
             entry = ""
@@ -154,8 +163,8 @@ def write_template(
     if not _speaker_ids(transcript):
         return None, None
     if output.exists() and not force:
-        current = yaml.safe_load(output.read_text(encoding="utf-8")) or {}
-        fingerprint = current.get("transcript_sha256") if isinstance(current, dict) else None
+        current = yaml.safe_load(output.read_text(encoding="utf-8"))
+        fingerprint = current.get("transcript_sha256") if _is_mapping(current) else None
         expected = _sha256(job_dir / "transcript" / "transcript.merged.json")
         if fingerprint != expected:
             candidate = output.with_name(f"{output.stem}.candidate{output.suffix}")
@@ -171,7 +180,7 @@ def write_template(
 
     names: dict[str, str] = {}
     if output.exists():
-        names = _read_names(output)
+        names = _read_names(_read_map(output))
         backup = output.with_name(
             f"{output.name}.bak-{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}"
         )
@@ -183,12 +192,7 @@ def write_template(
 
 def load_mapping(job_dir: Path, map_path: Path) -> tuple[dict[str, str], dict[str, Any], str]:
     transcript_path, transcript = _transcript(job_dir)
-    try:
-        document = yaml.safe_load(map_path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError) as error:
-        raise SpeakerMapError(f"Malformed speaker map {map_path}: {error}") from error
-    if not isinstance(document, dict):
-        raise SpeakerMapError(f"Speaker map must be a YAML mapping: {map_path}")
+    document = _read_map(map_path)
     rich = "speakers" in document
     if rich:
         if document.get("version") != TEMPLATE_VERSION:
@@ -206,7 +210,7 @@ def load_mapping(job_dir: Path, map_path: Path) -> tuple[dict[str, str], dict[st
                 "Speaker map is stale for the current transcript; run "
                 "`meeting-notes speakers template --force JOB_DIR`, review it, then apply again."
             )
-    mapping = _read_names(map_path)
+    mapping = _read_names(document)
     known = set(_speaker_ids(transcript))
     unknown = set(mapping) - known
     if unknown:
@@ -262,7 +266,7 @@ def _summarize(
         else None
     )
     summary = adapter.summarize(
-        _format_summary_transcript(segments),
+        format_summary_transcript(segments),
         prompt=prompt,
         schema_path=schema,
         timeout_seconds=config.summarization.timeout_seconds,
@@ -271,17 +275,20 @@ def _summarize(
             "speaker_resolution": speaker_resolution,
         },
     ).data
+    if summary is None:
+        raise SpeakerMapError(f"Summarization adapter '{backend}' returned no structured summary.")
     if speaker_resolution == "disabled":
         summary["participants"] = []
         action_items = summary.get("action_items", [])
-        if isinstance(action_items, list):
+        if is_list(action_items):
             for item in action_items:
-                if isinstance(item, dict):
+                if is_dict(item):
                     item["owner"] = None
     return summary
 
 
-def _publish_recording(job_dir: Path, target: Path, manifest: dict[str, Any]) -> Path | None:
+def publish_recording(job_dir: Path, target: Path, manifest: dict[str, Any]) -> Path | None:
+    """Link or copy the original recording, falling back to the active publication."""
     source_name = manifest.get("source", {}).get("original_filename")
     if not source_name:
         return None
@@ -474,7 +481,7 @@ def apply_speakers(
         (staging / "minutes.md").rename(layout["minutes"])
         layout["json_export"].parent.mkdir(parents=True, exist_ok=True)
         (staging / "summary.json").rename(layout["json_export"])
-        _publish_recording(job_dir, layout["recording"], manifest)
+        publish_recording(job_dir, layout["recording"], manifest)
         relative_outputs = [
             str(path.relative_to(staging))
             for key, path in layout.items()
@@ -542,12 +549,12 @@ def apply_speakers(
     for target, source in canonical_sources.items():
         _atomic_text(target, source.read_text(encoding="utf-8"))
 
-    generations = []
+    generations: list[dict[str, object]] = []
     for item in old_generations:
         copied = dict(item)
         copied["state"] = "superseded"
         generations.append(copied)
-    generation_record = {
+    generation_record: dict[str, object] = {
         "id": generation_id,
         "state": "active",
         "created_at": datetime.now(UTC).isoformat(),
@@ -576,8 +583,9 @@ def apply_speakers(
     if cleanup or cleanup_all:
         obsolete = [
             path
-            for item in generations[:-1]
-            for path in item.get("managed_paths", []) + item.get("external_paths", [])
+            for item in old_generations
+            for key in ("managed_paths", "external_paths")
+            for path in item.get(key, [])
         ]
         residual.extend(_cleanup_paths(obsolete, job_dir))
     if cleanup_all:

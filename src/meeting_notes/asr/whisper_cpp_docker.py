@@ -185,7 +185,7 @@ class DockerWhisperCppBackend(ASRBackend):
 
     def _parse_output(self, stdout: str) -> list[ASRSegment]:
         """Parse whisper.cpp JSON output."""
-        segments = []
+        segments: list[ASRSegment] = []
 
         try:
             data = json.loads(stdout)

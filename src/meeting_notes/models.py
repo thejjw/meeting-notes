@@ -11,6 +11,8 @@ from meeting_notes.runtime import RuntimeInstallError, download_file, sha256_fil
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from meeting_notes.artifacts import ModelArtifact
+
 
 class ModelInstallError(RuntimeInstallError):
     """A model could not be downloaded or verified."""
@@ -20,7 +22,7 @@ def model_path(name: str, *, cache_dir: Path) -> Path:
     return cache_dir.resolve() / "models" / f"ggml-{name}.bin"
 
 
-def model_metadata(name: str) -> dict[str, object]:
+def model_metadata(name: str) -> ModelArtifact:
     try:
         return MODEL_ARTIFACTS[name]
     except KeyError as exc:
@@ -44,11 +46,11 @@ def verify_model(
         raise ModelInstallError("cache_dir is required when no explicit model path is provided.")
     if not target.is_file():
         return False, f"missing: {target}"
-    expected_size = int(str(metadata["size"]))
+    expected_size = metadata["size"]
     if target.stat().st_size != expected_size:
         return False, f"size mismatch: expected {expected_size}, got {target.stat().st_size}"
     actual = sha256_file(target)
-    expected = str(metadata["sha256"])
+    expected = metadata["sha256"]
     if actual != expected:
         return False, f"checksum mismatch: expected {expected}, got {actual}"
     return True, "verified"

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import structlog
 import yaml
@@ -20,14 +20,14 @@ class GlossaryTerm:
     """A canonical term with its aliases."""
 
     canonical: str
-    aliases: list[str] = field(default_factory=list)
+    aliases: list[str] = field(default_factory=list[str])
 
 
 @dataclass
 class Glossary:
     """Complete glossary of terms and aliases."""
 
-    terms: list[GlossaryTerm] = field(default_factory=list)
+    terms: list[GlossaryTerm] = field(default_factory=list[GlossaryTerm])
 
     @property
     def all_canonical(self) -> list[str]:
@@ -61,7 +61,7 @@ def load_glossary(path: Path | None) -> Glossary:
     if not data or "terms" not in data:
         return Glossary()
 
-    terms = []
+    terms: list[GlossaryTerm] = []
     for entry in data["terms"]:
         terms.append(
             GlossaryTerm(
@@ -140,11 +140,11 @@ def apply_glossary_corrections(
 
 
 def correct_transcript_segments(
-    segments: list[dict],
+    segments: list[dict[str, Any]],
     glossary: Glossary,
     *,
     case_sensitive: bool = False,
-) -> tuple[list[dict], list[GlossaryCorrection]]:
+) -> tuple[list[dict[str, Any]], list[GlossaryCorrection]]:
     """Apply glossary corrections to a list of transcript segments.
 
     Only modifies the corrected/reviewed transcript, never raw.json.
@@ -158,7 +158,7 @@ def correct_transcript_segments(
         Tuple of (corrected_segments, all_corrections).
     """
     all_corrections: list[GlossaryCorrection] = []
-    corrected_segments = []
+    corrected_segments: list[dict[str, Any]] = []
 
     for seg in segments:
         corrected_text, corrections = apply_glossary_corrections(
@@ -234,7 +234,7 @@ def load_layered_glossary(global_path: Path | None, job_path: Path | None) -> Gl
 def save_glossary(glossary: Glossary, path: Path) -> None:
     """Save a glossary to a YAML file."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    terms_data = []
+    terms_data: list[dict[str, object]] = []
     for term in glossary.terms:
         entry: dict[str, object] = {"canonical": term.canonical}
         if term.aliases:

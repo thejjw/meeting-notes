@@ -13,6 +13,7 @@ from unittest.mock import patch
 import pytest
 import typer
 
+from meeting_notes.asr.registry import _resolve_whisper_threads
 from meeting_notes.asr.whisper_cpp import WhisperCppBackend
 from meeting_notes.config import MeetingNotesConfig, SetupConfig, load_config, save_config
 from meeting_notes.diagnostics import _latest_transcript_metadata, diarization_recommendations
@@ -27,7 +28,6 @@ from meeting_notes.pipeline import (
     _asr_remediation,
     _print_dry_run,
     _print_pipeline_timing,
-    _resolve_whisper_threads,
     _run_diarize,
     _run_merge,
 )
@@ -324,7 +324,7 @@ def test_whisper_auto_threads_respect_configured_cap() -> None:
     config.runtime.max_auto_threads = 8
     config.runtime.reserve_logical_cores = 2
 
-    with patch("meeting_notes.pipeline.os.cpu_count", return_value=32):
+    with patch("meeting_notes.asr.registry.os.cpu_count", return_value=32):
         assert _resolve_whisper_threads(config) == 8
 
     config.runtime.threads = 12

@@ -2,12 +2,38 @@
 
 from __future__ import annotations
 
+from importlib import import_module
 from typing import TYPE_CHECKING
 
 from meeting_notes.asr.base import ASRBackend, ASRResult
 
 if TYPE_CHECKING:
     from pathlib import Path
+    from typing import NotRequired, Protocol, TypedDict
+
+    class _Segment(TypedDict):
+        start: float
+        end: float
+        text: str
+        avg_logprob: NotRequired[float]
+        no_speech_prob: NotRequired[float]
+        compression_ratio: NotRequired[float]
+
+    class _Transcript(TypedDict, total=False):
+        segments: list[_Segment]
+        language: str
+
+    class _Model(Protocol):
+        def transcribe(
+            self,
+            audio: str,
+            *,
+            language: str | None,
+            task: str,
+            initial_prompt: str | None,
+            word_timestamps: bool,
+            fp16: bool,
+        ) -> _Transcript: ...
 
 
 class OpenAIWhisperBackend(ASRBackend):
@@ -25,7 +51,7 @@ class OpenAIWhisperBackend(ASRBackend):
 
     def is_available(self) -> bool:
         try:
-            import whisper  # noqa: F401
+            import_module("whisper")
 
             return True
         except ImportError:
@@ -33,9 +59,7 @@ class OpenAIWhisperBackend(ASRBackend):
 
     def get_version(self) -> str:
         try:
-            import whisper
-
-            return whisper.__version__
+            return import_module("whisper").__version__
         except ImportError:
             return "not installed"
 
@@ -52,7 +76,7 @@ class OpenAIWhisperBackend(ASRBackend):
         threads: int = 0,
         extra_args: list[str] | None = None,
     ) -> ASRResult:
-        import whisper
+        whisper = import_module("whisper")
 
         if not audio_path.exists():
             raise FileNotFoundError(f"Audio file not found: {audio_path}")
@@ -64,7 +88,7 @@ class OpenAIWhisperBackend(ASRBackend):
         fp16 = device == "cuda"
 
         # Load model
-        model_obj = whisper.load_model(model, device=device)
+        model_obj: _Model = whisper.load_model(model, device=device)
 
         # Transcribe
         result = model_obj.transcribe(
@@ -79,7 +103,7 @@ class OpenAIWhisperBackend(ASRBackend):
         # Convert to our format
         from meeting_notes.asr.base import ASRSegment
 
-        segments = []
+        segments: list[ASRSegment] = []
         for i, seg in enumerate(result.get("segments", [])):
             segments.append(
                 ASRSegment(

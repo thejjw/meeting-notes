@@ -8,7 +8,7 @@ import shutil
 import tempfile
 from contextlib import suppress
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypedDict
 
 if TYPE_CHECKING:
     from meeting_notes.config import MeetingNotesConfig
@@ -45,13 +45,37 @@ def directory_size(path: Path) -> int:
     return total
 
 
-def cache_inventory(config: MeetingNotesConfig) -> dict[str, object]:
+class CacheSection(TypedDict):
+    path: str
+    exists: bool
+    bytes: int
+
+
+class CacheUsage(TypedDict):
+    root: str
+    total_bytes: int
+    sections: dict[str, CacheSection]
+
+
+class CacheMigration(TypedDict):
+    project_cache: str
+    legacy_cache: str
+    migrated_models: list[str]
+    migrated_runtimes: list[str]
+    removed_legacy_bytes: int
+    unknown_legacy_models: list[str]
+    unknown_legacy_runtime_files: list[str]
+    asr_backend: str
+    device: str
+
+
+def cache_inventory(config: MeetingNotesConfig) -> dict[str, CacheUsage]:
     """Return project and legacy first-party cache usage."""
     project = project_cache_root(config)
     legacy = legacy_user_cache_root().resolve()
 
-    def section(root: Path) -> dict[str, object]:
-        values = {
+    def section(root: Path) -> CacheUsage:
+        values: dict[str, CacheSection] = {
             name: {
                 "path": str(root / name),
                 "exists": (root / name).exists(),
@@ -92,7 +116,7 @@ def _prune_empty_tree(root: Path, stop: Path) -> None:
 def migrate_legacy_cache(
     config: MeetingNotesConfig,
     config_path: Path,
-) -> dict[str, object]:
+) -> CacheMigration:
     """Transactionally migrate recognized Whisper assets into the project cache."""
     from meeting_notes.artifacts import MODEL_ARTIFACTS
     from meeting_notes.config import save_config

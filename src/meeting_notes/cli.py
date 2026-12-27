@@ -14,7 +14,7 @@ from meeting_notes.artifacts import WHISPER_CPP_VERSION
 from meeting_notes.errors import ConfigurationError
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Generator
 
 app = typer.Typer(
     name="meeting-notes",
@@ -26,7 +26,7 @@ console = Console(stderr=True)
 
 
 @contextmanager
-def _status_errors() -> Iterator[None]:
+def _status_errors() -> Generator[None]:
     """Keep configuration failures out of piped status output."""
     try:
         yield

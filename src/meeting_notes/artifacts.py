@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import TypedDict
+
 WHISPER_CPP_VERSION = "v1.9.6"
 WHISPER_CPP_BINARY_TAG = "b5907"
 WHISPER_CPP_REVISION = "96ec4d9823e9d0211944172da35f9f29134af990"
@@ -37,9 +39,15 @@ CUDA_ARCHIVES: dict[tuple[str, str], tuple[str, str]] = {
     ),
 }
 
+
+class ModelArtifact(TypedDict):
+    sha256: str
+    size: int
+
+
 # SHA-256 values are the official LFS/Xet object digests published by
 # https://huggingface.co/ggerganov/whisper.cpp.
-MODEL_ARTIFACTS: dict[str, dict[str, object]] = {
+MODEL_ARTIFACTS: dict[str, ModelArtifact] = {
     "tiny": {
         "sha256": "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21",
         "size": 77_713_815,
@@ -70,4 +78,3 @@ MODEL_ARTIFACTS: dict[str, dict[str, object]] = {
 def model_url(name: str) -> str:
     """Return the official GGML model download URL."""
     return f"https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-{name}.bin"
-

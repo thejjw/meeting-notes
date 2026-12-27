@@ -1,8 +1,5 @@
 """GPU-only Qwen3-ASR GGUF backend served by AMD Lemonade."""
 
-# JSON payloads returned by Lemonade are runtime-validated before use.
-# pyright: reportUnknownVariableType=false, reportUnknownMemberType=false, reportUnknownArgumentType=false
-
 from __future__ import annotations
 
 import base64
@@ -21,6 +18,7 @@ import httpx
 
 from meeting_notes.asr.base import ASRBackend, ASRReadiness, ASRResult, ASRSegment
 from meeting_notes.diarization.acceleration import RocmRuntimeError, validate_runtime
+from meeting_notes.json_types import is_dict, is_list
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -225,7 +223,7 @@ class Qwen3ASRLemonadeBackend(ASRBackend):
             raise RuntimeError(
                 f"Lemonade request failed at {self.base_url}{path}: {error}"
             ) from error
-        if not isinstance(payload, dict):
+        if not is_dict(payload):
             raise RuntimeError(f"Lemonade returned a non-object response for {path}.")
         return payload
 
@@ -246,7 +244,7 @@ class Qwen3ASRLemonadeBackend(ASRBackend):
             raise RuntimeError(
                 f"Lemonade request failed at {self.base_url}{path}: {error}{detail}"
             ) from error
-        if not isinstance(body, dict):
+        if not is_dict(body):
             raise RuntimeError(f"Lemonade returned a non-object response for {path}.")
         return body
 
@@ -272,7 +270,7 @@ class Qwen3ASRLemonadeBackend(ASRBackend):
     def list_models(self, *, show_all: bool = True) -> list[dict[str, Any]]:
         suffix = "?show_all=true" if show_all else ""
         data = self._get_json(f"/v1/models{suffix}").get("data", [])
-        return [item for item in data if isinstance(item, dict)] if isinstance(data, list) else []
+        return [item for item in data if is_dict(item)] if is_list(data) else []
 
     def model_info(self) -> dict[str, Any] | None:
         models = self.list_models(show_all=True)
@@ -317,7 +315,7 @@ class Qwen3ASRLemonadeBackend(ASRBackend):
                         event = line.partition(":")[2].strip()
                     elif line.startswith("data:"):
                         data = json.loads(line.partition(":")[2].strip())
-                        if isinstance(data, dict):
+                        if is_dict(data):
                             data["event"] = event
                             if progress:
                                 progress(data)
@@ -335,12 +333,12 @@ class Qwen3ASRLemonadeBackend(ASRBackend):
         health = self._get_json("/v1/health")
         self._version = str(health.get("version") or "unknown")
         loaded = health.get("all_models_loaded", [])
-        candidates = loaded if isinstance(loaded, list) else []
+        candidates = loaded if is_list(loaded) else []
         model = next(
             (
                 item
                 for item in candidates
-                if isinstance(item, dict)
+                if is_dict(item)
                 and (
                     item.get("model_name") == self._resolved_model_id
                     or item.get("checkpoint") == self.checkpoint
@@ -354,7 +352,7 @@ class Qwen3ASRLemonadeBackend(ASRBackend):
         if not loaded:
             return False
         options = loaded.get("recipe_options")
-        backend = options.get("llamacpp_backend") if isinstance(options, dict) else None
+        backend = options.get("llamacpp_backend") if is_dict(options) else None
         return (
             bool(loaded.get("backend_alive", True))
             and str(loaded.get("status")) in {"ready", "in_use"}
@@ -550,10 +548,10 @@ class Qwen3ASRLemonadeBackend(ASRBackend):
         )
         elapsed = time.perf_counter() - started
         choices = response.get("choices")
-        if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+        if not is_list(choices) or not choices or not is_dict(choices[0]):
             raise RuntimeError("Lemonade Qwen response did not contain a completion choice.")
         message = choices[0].get("message")
-        output = str(message.get("content") or "") if isinstance(message, dict) else ""
+        output = str(message.get("content") or "") if is_dict(message) else ""
         match = _QWEN_OUTPUT.fullmatch(output.strip())
         if not match:
             raise RuntimeError("Lemonade Qwen response did not match the Qwen ASR output format.")
@@ -643,20 +641,20 @@ class Qwen3ASRLemonadeBackend(ASRBackend):
 
         aligned = self._align(audio_paths, transcripts, language_codes)
         outputs = aligned.get("results")
-        if not isinstance(outputs, list) or len(outputs) != len(audio_paths):
+        if not is_list(outputs) or len(outputs) != len(audio_paths):
             raise RuntimeError("Qwen forced aligner returned an unexpected result count.")
         shared_metrics = aligned.get("metrics")
-        if not isinstance(shared_metrics, dict):
+        if not is_dict(shared_metrics):
             shared_metrics = {}
 
         results: list[ASRResult] = []
         for index, (path, transcript, language_code, output) in enumerate(
             zip(audio_paths, transcripts, language_codes, outputs, strict=True)
         ):
-            if not isinstance(output, dict):
+            if not is_dict(output):
                 raise RuntimeError("Qwen forced aligner returned an invalid result.")
             words = output.get("words")
-            word_items = words if isinstance(words, list) else []
+            word_items = words if is_list(words) else []
             segments = _segments_from_words(
                 word_items,
                 language_code,
@@ -672,12 +670,12 @@ class Qwen3ASRLemonadeBackend(ASRBackend):
                 "alignment_seconds": sum(
                     float(item.get("alignment_seconds") or 0.0)
                     for item in outputs
-                    if isinstance(item, dict)
+                    if is_dict(item)
                 ),
                 "chunk_transcribe_seconds": asr_seconds[index],
                 "chunk_alignment_seconds": output.get("alignment_seconds"),
                 "input_count": len(outputs),
-                "token_usage": usage if isinstance(usage, dict) else {},
+                "token_usage": usage if is_dict(usage) else {},
             }
             results.append(
                 ASRResult(

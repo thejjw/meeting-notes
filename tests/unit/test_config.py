@@ -84,7 +84,7 @@ def test_defaults_check_login_without_exposing_output(tmp_path: Path, logged_in:
     diag.tools.codex_available = True
     with (
         patch("meeting_notes.configure.detect_system", return_value=diag),
-        patch("meeting_notes.configure._run_command", return_value=(logged_in, "private info")),
+        patch("meeting_notes.resources._run_command", return_value=(logged_in, "private info")),
     ):
         result = CliRunner().invoke(
             app, ["configure", "--accept-defaults", "--config", str(tmp_path / "test.yaml")]

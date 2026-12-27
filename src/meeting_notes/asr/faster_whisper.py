@@ -2,12 +2,37 @@
 
 from __future__ import annotations
 
+from importlib import import_module
 from typing import TYPE_CHECKING
 
 from meeting_notes.asr.base import ASRBackend, ASRResult
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
     from pathlib import Path
+    from typing import Protocol
+
+    class _Segment(Protocol):
+        start: float
+        end: float
+        text: str
+        avg_logprob: float
+
+    class _Info(Protocol):
+        language: str
+
+    class _Model(Protocol):
+        def transcribe(
+            self,
+            audio: str,
+            *,
+            language: str | None,
+            task: str,
+            initial_prompt: str | None,
+            word_timestamps: bool,
+            beam_size: int,
+            vad_filter: bool,
+        ) -> tuple[Iterable[_Segment], _Info]: ...
 
 
 class FasterWhisperBackend(ASRBackend):
@@ -23,15 +48,13 @@ class FasterWhisperBackend(ASRBackend):
 
     def is_available(self) -> bool:
         try:
-            from faster_whisper import WhisperModel  # noqa: F401
-
-            return True
+            return hasattr(import_module("faster_whisper"), "WhisperModel")
         except ImportError:
             return False
 
     def get_version(self) -> str:
         try:
-            import faster_whisper
+            faster_whisper = import_module("faster_whisper")
 
             return getattr(faster_whisper, "__version__", "unknown")
         except ImportError:
@@ -53,7 +76,7 @@ class FasterWhisperBackend(ASRBackend):
         compute_type: str = "auto",
         batch_size: int = 1,
     ) -> ASRResult:
-        from faster_whisper import WhisperModel
+        faster_whisper = import_module("faster_whisper")
 
         if not audio_path.exists():
             raise FileNotFoundError(f"Audio file not found: {audio_path}")
@@ -72,7 +95,7 @@ class FasterWhisperBackend(ASRBackend):
 
         # Load model
         model_path_str = str(model_path) if model_path else model
-        model_obj = WhisperModel(
+        model_obj: _Model = faster_whisper.WhisperModel(
             model_path_str,
             device=device,
             compute_type=compute_type,
@@ -92,7 +115,7 @@ class FasterWhisperBackend(ASRBackend):
         # Convert to our format
         from meeting_notes.asr.base import ASRSegment
 
-        segments = []
+        segments: list[ASRSegment] = []
         for i, seg in enumerate(segments_gen):
             segments.append(
                 ASRSegment(

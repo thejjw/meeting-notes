@@ -7,7 +7,7 @@ import sys
 import warnings
 import wave
 from pathlib import Path
-from typing import Any
+from typing import TypeGuard
 
 # Executing this file directly puts its directory first on sys.path, where the
 # sibling pyannote.py would shadow the third-party pyannote package.
@@ -43,20 +43,24 @@ def _read_pcm_wave(audio_path: Path) -> dict[str, object]:
     return {"waveform": waveform, "sample_rate": sample_rate}
 
 
-def run(request: dict[str, Any]) -> dict[str, Any]:
+def _is_request(value: object) -> TypeGuard[dict[str, object]]:
+    # JSON object keys are always strings.
+    return isinstance(value, dict)
+
+
+def _speaker_count(value: object) -> int:
+    if not isinstance(value, (int, float, str)):
+        raise TypeError("Speaker count must be numeric.")
+    return int(value)
+
+
+def run(request: dict[str, object]) -> dict[str, object]:
     """Execute one hybrid diarization request."""
     import torch
 
-    install_windows_rocm_transformers_compatibility(torch)
+    from meeting_notes.diarization._pyannote import iter_tracks, load_pipeline
 
-    with warnings.catch_warnings():
-        warnings.filterwarnings(
-            "ignore",
-            message=r"(?s)\s*torchcodec is not installed correctly.*",
-            category=UserWarning,
-            module=r"pyannote\.audio\.core\.io",
-        )
-        from pyannote.audio import Pipeline
+    install_windows_rocm_transformers_compatibility(torch)
 
     if not torch.cuda.is_available() or not torch.version.hip:
         raise RuntimeError("The managed PyTorch runtime cannot access an AMD HIP device.")
@@ -68,7 +72,7 @@ def run(request: dict[str, Any]) -> dict[str, Any]:
     if not audio_path.is_file():
         raise FileNotFoundError(f"Audio file not found: {audio_path}")
 
-    pipeline = Pipeline.from_pretrained(str(model_path))
+    pipeline = load_pipeline(str(model_path))
     inferences = getattr(pipeline, "_inferences", {})
     embedding = inferences.get("_embedding")
     segmentation = inferences.get("_segmentation")
@@ -83,12 +87,12 @@ def run(request: dict[str, Any]) -> dict[str, Any]:
     params: dict[str, int] = {}
     num_speakers = request.get("num_speakers")
     if num_speakers is not None:
-        params["num_speakers"] = int(num_speakers)
+        params["num_speakers"] = _speaker_count(num_speakers)
     else:
-        params["min_speakers"] = int(request.get("min_speakers", 2))
+        params["min_speakers"] = _speaker_count(request.get("min_speakers", 2))
         max_speakers = request.get("max_speakers")
         if max_speakers is not None:
-            params["max_speakers"] = int(max_speakers)
+            params["max_speakers"] = _speaker_count(max_speakers)
 
     with warnings.catch_warnings():
         warnings.filterwarnings(
@@ -97,20 +101,10 @@ def run(request: dict[str, Any]) -> dict[str, Any]:
             category=UserWarning,
         )
         output = pipeline(_read_pcm_wave(audio_path), **params)
-    exclusive = getattr(output, "exclusive_speaker_diarization", None)
-    standard = getattr(output, "speaker_diarization", None)
-    annotation = (
-        exclusive if request.get("use_exclusive", True) and exclusive is not None else standard
-    )
-    if annotation is None:
-        annotation = output
 
     turns: list[dict[str, object]] = []
     speakers: set[str] = set()
-    if hasattr(annotation, "itertracks"):
-        tracks = ((turn, speaker) for turn, _, speaker in annotation.itertracks(yield_label=True))
-    else:
-        tracks = iter(annotation)
+    tracks = iter_tracks(output, bool(request.get("use_exclusive", True)))
     for index, (turn, speaker) in enumerate(tracks):
         label = str(speaker)
         turns.append(
@@ -137,8 +131,8 @@ def run(request: dict[str, Any]) -> dict[str, Any]:
 
 def main() -> int:
     try:
-        request = json.load(sys.stdin)
-        if not isinstance(request, dict):
+        request: object = json.load(sys.stdin)
+        if not _is_request(request):
             raise TypeError("Worker request must be a JSON object.")
         print(json.dumps(run(request), ensure_ascii=False))
         return 0

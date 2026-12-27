@@ -21,6 +21,7 @@ from typing import Any
 import httpx
 import structlog
 
+from meeting_notes.json_types import is_dict, is_list
 from meeting_notes.subprocess_utils import run_command
 
 log = structlog.get_logger()
@@ -53,10 +54,10 @@ class SummaryResult:
     data: dict[str, Any] | None = None
     backend: str = ""
     raw_output: str = ""
-    warnings: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list[str])
     output_format: str = "structured_json"
     markdown: str | None = None
-    metrics: dict[str, Any] = field(default_factory=dict)
+    metrics: dict[str, Any] = field(default_factory=dict[str, object])
 
 
 class SummarizerAdapter(ABC):
@@ -83,7 +84,7 @@ class SummarizerAdapter(ABC):
     ) -> SummaryResult:
         """Generate a structured meeting summary from transcript text."""
 
-    def _parse_json_output(self, output: str) -> dict:
+    def _parse_json_output(self, output: str) -> dict[str, object]:
         """Try to extract JSON from CLI output that may contain other text."""
         # Try direct JSON parse
         try:
@@ -459,11 +460,11 @@ class ClaudeCodeAdapter(SummarizerAdapter):
                 value, _ = decoder.raw_decode(output[index:])
             except json.JSONDecodeError:
                 continue
-            if isinstance(value, dict):
+            if is_dict(value):
                 envelopes.append(value)
         for envelope in reversed(envelopes):
             structured = envelope.get("structured_output")
-            if isinstance(structured, dict):
+            if is_dict(structured):
                 return structured
             if envelope.get("is_error"):
                 detail = envelope.get("result") or envelope.get("error") or "unknown error"
@@ -696,7 +697,7 @@ class LemonadeAdapter(SummarizerAdapter):
             payload = response.json()
         except (httpx.HTTPError, ValueError) as error:
             raise RuntimeError(f"Lemonade request failed: {error}") from error
-        if not isinstance(payload, dict):
+        if not is_dict(payload):
             raise RuntimeError("Lemonade returned a non-object response.")
         return payload
 
@@ -709,10 +710,10 @@ class LemonadeAdapter(SummarizerAdapter):
     def model_info(self) -> dict[str, Any] | None:
         payload = self._get_json("/v1/models?show_all=true")
         models = payload.get("data")
-        if not isinstance(models, list):
+        if not is_list(models):
             return None
         return next(
-            (item for item in models if isinstance(item, dict) and item.get("id") == self.model_id),
+            (item for item in models if is_dict(item) and item.get("id") == self.model_id),
             None,
         )
 
@@ -736,7 +737,7 @@ class LemonadeAdapter(SummarizerAdapter):
                     if not line.startswith("data:"):
                         continue
                     payload = json.loads(line.partition(":")[2].strip())
-                    if isinstance(payload, dict) and payload.get("error"):
+                    if is_dict(payload) and payload.get("error"):
                         raise RuntimeError(str(payload["error"]))
         except (httpx.HTTPError, ValueError) as error:
             raise RuntimeError(
@@ -758,8 +759,8 @@ class LemonadeAdapter(SummarizerAdapter):
             )
         health = self._get_json("/v1/health")
         loaded = health.get("all_models_loaded")
-        if isinstance(loaded, list) and any(
-            isinstance(item, dict)
+        if is_list(loaded) and any(
+            is_dict(item)
             and item.get("model_name") == self.model_id
             and item.get("status") in {"ready", "in_use"}
             for item in loaded
@@ -829,15 +830,19 @@ class LemonadeAdapter(SummarizerAdapter):
                     if not raw or raw == "[DONE]":
                         continue
                     event = json.loads(raw)
-                    if not isinstance(event, dict):
+                    if not is_dict(event):
                         continue
-                    if isinstance(event.get("usage"), dict):
-                        usage.update(event["usage"])
+                    event_usage = event.get("usage")
+                    if is_dict(event_usage):
+                        usage.update(event_usage)
                     choices = event.get("choices")
-                    if not isinstance(choices, list) or not choices:
+                    if not is_list(choices) or not choices:
                         continue
-                    delta = choices[0].get("delta")
-                    if not isinstance(delta, dict):
+                    choice = choices[0]
+                    if not is_dict(choice):
+                        continue
+                    delta = choice.get("delta")
+                    if not is_dict(delta):
                         continue
                     content = delta.get("content")
                     if isinstance(content, str):
@@ -981,7 +986,7 @@ def summarizer_provenance(config: Any) -> dict[str, Any]:
 
 def detect_available_adapters() -> dict[str, bool]:
     """Detect which summarizer adapters are available."""
-    results = {}
+    results: dict[str, bool] = {}
     for name, cls in _adapters.items():
         try:
             adapter = cls()

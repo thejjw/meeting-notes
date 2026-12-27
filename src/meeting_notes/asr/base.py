@@ -21,8 +21,8 @@ class ASRSegment:
     language: str | None = None
     speaker: str | None = None
     confidence: float | None = None
-    metrics: dict[str, float | None] = field(default_factory=dict)
-    source: dict[str, Any] = field(default_factory=dict)
+    metrics: dict[str, float | None] = field(default_factory=dict[str, float | None])
+    source: dict[str, Any] = field(default_factory=dict[str, Any])
 
 
 @dataclass
@@ -35,8 +35,8 @@ class ASRResult:
     backend: str = ""
     model: str = ""
     device: str = ""
-    raw_output: dict[str, Any] = field(default_factory=dict)
-    warnings: list[str] = field(default_factory=list)
+    raw_output: dict[str, Any] = field(default_factory=dict[str, Any])
+    warnings: list[str] = field(default_factory=list[str])
 
 
 @dataclass
@@ -47,7 +47,7 @@ class ASRReadiness:
     detail: str
     version: str = ""
     device: str = ""
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: dict[str, Any] = field(default_factory=dict[str, Any])
 
 
 class ASRBackend(ABC):

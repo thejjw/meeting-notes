@@ -10,6 +10,11 @@ from pathlib import Path
 
 import structlog
 
+from meeting_notes.diarization._pyannote import (
+    SpeakerPipeline,
+    iter_tracks,
+    load_pipeline,
+)
 from meeting_notes.diarization.acceleration import (
     runtime_environment,
     runtime_python,
@@ -47,7 +52,7 @@ class PyannoteDiarizationBackend(DiarizationBackend):
         self._device = device
         self._rocm_gpu_runtime_path = rocm_gpu_runtime_path
         self._use_exclusive = use_exclusive
-        self._pipeline = None
+        self._pipeline: SpeakerPipeline | None = None
         self._runtime_validated = False
 
     def _validate_rocm_runtime(self) -> None:
@@ -100,17 +105,6 @@ class PyannoteDiarizationBackend(DiarizationBackend):
         if self._device == "rocm-hybrid":
             raise RuntimeError("ROCm hybrid diarization must run through the managed worker.")
 
-        with warnings.catch_warnings():
-            # The application supplies decoded waveform tensors, so pyannote's
-            # optional TorchCodec decoder is not used.
-            warnings.filterwarnings(
-                "ignore",
-                message=r"(?s)\s*torchcodec is not installed correctly.*",
-                category=UserWarning,
-                module=r"pyannote\.audio\.core\.io",
-            )
-            from pyannote.audio import Pipeline
-
         local_model_ready = bool(self._model_path and self._model_path.exists())
         token, _ = resolve_hf_token(self._token_env)
         if not local_model_ready and not token:
@@ -126,13 +120,14 @@ class PyannoteDiarizationBackend(DiarizationBackend):
         )
 
         if local_model_ready:
-            self._pipeline = Pipeline.from_pretrained(str(self._model_path))
+            pipeline = load_pipeline(str(self._model_path))
         else:
-            self._pipeline = Pipeline.from_pretrained(self._model_name, token=token)
+            pipeline = load_pipeline(self._model_name, token=token)
 
         import torch
 
-        self._pipeline.to(torch.device(self._device))
+        pipeline.to(torch.device(self._device))
+        self._pipeline = pipeline
 
     def _diarize_rocm(
         self,
@@ -207,7 +202,7 @@ class PyannoteDiarizationBackend(DiarizationBackend):
         assert self._pipeline is not None
 
         # Build parameters
-        params: dict = {}
+        params: dict[str, int] = {}
         if num_speakers is not None:
             params["num_speakers"] = num_speakers
         else:
@@ -232,25 +227,10 @@ class PyannoteDiarizationBackend(DiarizationBackend):
                 category=UserWarning,
             )
             diarization = self._pipeline(self._read_pcm_wave(audio_path), **params)
-        annotation = diarization
-        exclusive = getattr(diarization, "exclusive_speaker_diarization", None)
-        standard = getattr(diarization, "speaker_diarization", None)
-        if self._use_exclusive and exclusive is not None:
-            annotation = exclusive
-        elif standard is not None:
-            annotation = standard
 
-        # Convert to our format
         turns: list[DiarizationTurn] = []
-        speakers = set()
-
-        if hasattr(annotation, "itertracks"):
-            tracks = (
-                (turn, speaker)
-                for turn, _, speaker in annotation.itertracks(yield_label=True)
-            )
-        else:
-            tracks = iter(annotation)
+        speakers: set[str] = set()
+        tracks = iter_tracks(diarization, self._use_exclusive)
 
         for turn_idx, (turn, speaker) in enumerate(tracks):
             turns.append(

@@ -58,7 +58,7 @@ def _stage_wall_seconds(stage: dict[str, Any]) -> float | None:
 
 
 def _runtime_matches(stage: dict[str, Any], match: dict[str, str]) -> bool:
-    runtime = stage.get("runtime") or {}
+    runtime: dict[str, object] = stage.get("runtime") or {}
     return all(runtime.get(key) == value for key, value in match.items())
 
 
@@ -74,7 +74,7 @@ def collect_real_time_factors(
     if not meetings_dir.is_dir():
         return []
 
-    factors = []
+    factors: list[float] = []
     for job_dir in meetings_dir.iterdir():
         if not job_dir.is_dir() or job_dir == exclude_job_dir:
             continue

@@ -8,7 +8,7 @@ import shutil
 from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 import yaml
 from rich.console import Console
@@ -23,7 +23,7 @@ from meeting_notes.publication import (
     render_transcript_variants,
     write_run_report,
 )
-from meeting_notes.speakers import _publish_recording
+from meeting_notes.speakers import publish_recording
 from meeting_notes.transcript.glossary import (
     add_term_to_glossary,
     correct_transcript_segments,
@@ -73,27 +73,41 @@ def _item_id(index: int) -> str:
     return f"clarif-{index:03d}"
 
 
+def _is_mapping(value: object) -> TypeGuard[dict[object, object]]:
+    return isinstance(value, dict)
+
+
+def _is_entry(value: object) -> TypeGuard[dict[str, object]]:
+    return _is_mapping(value) and all(isinstance(key, str) for key in value)
+
+
+def _is_list(value: object) -> TypeGuard[list[object]]:
+    return isinstance(value, list)
+
+
+def _comments(value: object) -> list[str] | None:
+    if not _is_list(value):
+        return None
+    return [text for comment in value if (text := str(comment).strip())]
+
+
 def _read_existing(path: Path) -> tuple[dict[str, str], list[str]]:
     """Read answers and general comments already typed into a sidecar file."""
     try:
         value = yaml.safe_load(path.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as error:
         raise ClarificationError(f"Malformed clarifications file {path}: {error}") from error
-    if not isinstance(value, dict):
+    if not _is_mapping(value):
         return {}, []
-    items = value.get("clarifications", {})
+    items = value.get("clarifications")
     answers: dict[str, str] = {}
-    if isinstance(items, dict):
+    if _is_mapping(items):
         for item_id, entry in items.items():
-            if isinstance(entry, dict):
+            if _is_mapping(entry):
                 answer = entry.get("answer", "")
                 if answer:
                     answers[str(item_id)] = str(answer).strip()
-    raw_comments = value.get("comments", [])
-    comments: list[str] = []
-    if isinstance(raw_comments, list):
-        comments = [str(c).strip() for c in raw_comments if str(c).strip()]
-    return answers, comments
+    return answers, _comments(value.get("comments")) or []
 
 
 def build_template(
@@ -105,7 +119,7 @@ def build_template(
     _, summary = _summary(job_dir)
     transcript_path, _ = _transcript(job_dir)
     preserved_answers = preserved_answers or {}
-    clarifications = summary.get("user_clarifications") or []
+    clarifications: list[dict[str, object]] = summary.get("user_clarifications") or []
     items: dict[str, Any] = {}
     for index, item in enumerate(clarifications):
         item_id = _item_id(index)
@@ -147,8 +161,8 @@ def write_template(
         return None, None
 
     if output.exists() and not force:
-        current = yaml.safe_load(output.read_text(encoding="utf-8")) or {}
-        fingerprint = current.get("transcript_sha256") if isinstance(current, dict) else None
+        current = yaml.safe_load(output.read_text(encoding="utf-8"))
+        fingerprint = current.get("transcript_sha256") if _is_mapping(current) else None
         expected = file_sha256(job_dir / "transcript" / "transcript.merged.json")
         if fingerprint != expected:
             candidate = output.with_name(f"{output.stem}.candidate{output.suffix}")
@@ -188,7 +202,7 @@ def load_answers(
         document = yaml.safe_load(path.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as error:
         raise ClarificationError(f"Malformed clarifications file {path}: {error}") from error
-    if not isinstance(document, dict):
+    if not _is_mapping(document):
         raise ClarificationError(f"Clarifications file must be a YAML mapping: {path}")
     if document.get("version") != TEMPLATE_VERSION:
         raise ClarificationError(
@@ -205,13 +219,15 @@ def load_answers(
             "Clarifications file is stale for the current transcript; run "
             "`meeting-notes clarify template --force JOB_DIR`, review it, then apply again."
         )
-    items = document.get("clarifications", {})
-    if not isinstance(items, dict):
+    entries = document.get("clarifications", {})
+    if not _is_mapping(entries):
         raise ClarificationError("The 'clarifications' value must be a mapping.")
-    raw_comments = document.get("comments", [])
-    if not isinstance(raw_comments, list):
+    items = {
+        key: entry for key, entry in entries.items() if isinstance(key, str) and _is_entry(entry)
+    }
+    comments = _comments(document.get("comments", []))
+    if comments is None:
         raise ClarificationError("The 'comments' value must be a list.")
-    comments = [str(c).strip() for c in raw_comments if str(c).strip()]
     return items, comments, summary, actual_hash
 
 
@@ -252,9 +268,7 @@ def apply_clarifications(
     items, comments, summary, transcript_hash = load_answers(job_dir, answers_path)
 
     answered = {
-        item_id: entry
-        for item_id, entry in items.items()
-        if isinstance(entry, dict) and str(entry.get("answer") or "").strip()
+        item_id: entry for item_id, entry in items.items() if str(entry.get("answer") or "").strip()
     }
     if not answered and not comments:
         raise ClarificationError("No answers or comments found in clarifications file.")
@@ -334,9 +348,9 @@ def apply_clarifications(
                 "flagged item):\n" + "\n".join(f"- {c}" for c in comments)
             )
         extra_context = "\n\n".join(context_sections)
-        from meeting_notes.pipeline import _summarize_transcript
+        from meeting_notes.pipeline import summarize_transcript
 
-        updated_summary = _summarize_transcript(
+        updated_summary = summarize_transcript(
             corrected_segments,
             config,
             local_only,
@@ -387,7 +401,7 @@ def apply_clarifications(
         (staging / "minutes.md").rename(layout["minutes"])
         layout["json_export"].parent.mkdir(parents=True, exist_ok=True)
         (staging / "summary.json").rename(layout["json_export"])
-        _publish_recording(job_dir, layout["recording"], manifest)
+        publish_recording(job_dir, layout["recording"], manifest)
         relative_outputs = [
             str(path.relative_to(staging))
             for key, path in layout.items()
@@ -444,12 +458,12 @@ def apply_clarifications(
     for target, source in canonical_sources.items():
         atomic_write_text(target, source.read_text(encoding="utf-8"))
 
-    generations = []
+    generations: list[dict[str, object]] = []
     for item in old_generations:
         copied = dict(item)
         copied["state"] = "superseded"
         generations.append(copied)
-    generation_record = {
+    generation_record: dict[str, object] = {
         "id": generation_id,
         "state": "active",
         "created_at": datetime.now(UTC).isoformat(),

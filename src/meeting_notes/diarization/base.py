@@ -31,7 +31,7 @@ class DiarizationResult:
     backend: str = ""
     model: str = ""
     device: str = ""
-    speakers: list[str] = field(default_factory=list)
+    speakers: list[str] = field(default_factory=list[str])
 
 
 class DiarizationBackend(ABC):

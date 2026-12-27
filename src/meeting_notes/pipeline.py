@@ -11,7 +11,7 @@ import time
 from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import structlog
 import typer
@@ -46,6 +46,7 @@ from meeting_notes.jobs import (
     save_manifest,
     update_stage_status,
 )
+from meeting_notes.json_types import is_dict, is_list
 from meeting_notes.publication import (
     managed_files,
     publication_paths,
@@ -96,11 +97,16 @@ def _check_tools(config: MeetingNotesConfig) -> None:
             raise typer.Exit(1) from exc
 
 
+# Manifests and serialized segments carry backend-specific JSON fields.
+type Manifest = dict[str, Any]
+type SegmentData = dict[str, Any]
+
+
 def _active_config_path(config_path: str | None) -> Path:
     """Return the active config path for copy/paste remediation commands."""
-    from meeting_notes.config import _resolve_config_path
+    from meeting_notes.config import resolve_config_path
 
-    resolved = _resolve_config_path(config_path)
+    resolved = resolve_config_path(config_path)
     return (resolved or Path(config_path or "meeting-notes.yaml")).resolve()
 
 
@@ -333,9 +339,7 @@ def run_pipeline(
                 break
 
     # Force-stage: mark specific stage as needing re-run
-    force_stages = set()
     if force_stage:
-        force_stages.add(force_stage)
         # Also clear downstream stages from manifest
         in_force = False
         for s in reversed(stages):
@@ -430,7 +434,7 @@ def run_pipeline(
         console.print(f'Next: uv run meeting-notes speakers apply "{job_dir.resolve()}"')
 
 
-def _print_pipeline_timing(status: str, elapsed_seconds: float, manifest: dict) -> None:
+def _print_pipeline_timing(status: str, elapsed_seconds: float, manifest: Manifest) -> None:
     """Print measured timing for a completed, failed, or cancelled pipeline run."""
     label = "Elapsed" if status == "complete" else f"Elapsed before {status}"
     console.print(f"  {label}: {format_elapsed_duration(elapsed_seconds)}")
@@ -468,7 +472,7 @@ def _print_dry_run(
 
 def _print_time_estimate(
     config: MeetingNotesConfig,
-    manifest: dict,
+    manifest: Manifest,
     stages: list[str],
     job_dir: Path,
 ) -> None:
@@ -491,9 +495,9 @@ def _print_time_estimate(
 def _run_prepare(
     source: Path,
     job_dir: Path,
-    manifest: dict,
+    manifest: Manifest,
     config: MeetingNotesConfig,
-) -> dict:
+) -> Manifest:
     """Stage: Inspect source and normalize audio."""
     update_stage_status(manifest, "prepare", "running")
     try:
@@ -529,7 +533,7 @@ def _run_prepare(
         raise
 
 
-def _run_transcribe(job_dir: Path, manifest: dict, config: MeetingNotesConfig) -> dict:
+def _run_transcribe(job_dir: Path, manifest: Manifest, config: MeetingNotesConfig) -> Manifest:
     """Stage: Run ASR transcription."""
     update_stage_status(manifest, "transcribe", "running")
     try:
@@ -589,7 +593,7 @@ def _run_transcribe(job_dir: Path, manifest: dict, config: MeetingNotesConfig) -
                 **configured.transcribe_kwargs,
             )
             chunk_results = list(zip(chunks, batch_results, strict=True))
-            result = _merge_asr_chunks(chunk_results)
+            result = merge_asr_chunks(chunk_results)
             runtime_identity["chunk_count"] = len(chunks)
             runtime_identity["chunked"] = True
         if speech_regions is not None:
@@ -633,7 +637,7 @@ def _run_transcribe(job_dir: Path, manifest: dict, config: MeetingNotesConfig) -
 
 def _transcription_chunks(
     normalized: Path,
-    manifest: dict,
+    manifest: Manifest,
     config: MeetingNotesConfig,
     *,
     silence_midpoints: Sequence[float] = (),
@@ -688,7 +692,7 @@ def _transcription_chunks(
     return chunks
 
 
-def _merge_asr_chunks(
+def merge_asr_chunks(
     chunk_results: list[tuple[AudioChunk, ASRResult]],
 ) -> ASRResult:
     """Merge relative chunk timestamps into one absolute ASR result."""
@@ -708,10 +712,10 @@ def _merge_asr_chunks(
         warnings.extend(result.warnings)
         for segment in result.segments:
             aligned_words = segment.source.get("aligned_word_timestamps")
-            if isinstance(aligned_words, list):
+            if is_list(aligned_words):
                 owned_words: list[tuple[str, float, float]] = []
                 for word in aligned_words:
-                    if not isinstance(word, dict):
+                    if not is_dict(word):
                         continue
                     word_start = float(word["start"]) + chunk.source_start
                     word_end = float(word["end"]) + chunk.source_start
@@ -793,13 +797,6 @@ def _merge_asr_chunks(
     )
 
 
-def _resolve_whisper_threads(config: MeetingNotesConfig) -> int:
-    """Resolve zero/automatic thread configuration for whisper.cpp."""
-    from meeting_notes.asr.registry import _resolve_whisper_threads as resolve
-
-    return resolve(config)
-
-
 def _module_available(module_name: str) -> bool:
     """Check an optional module without importing its heavy dependencies."""
     import importlib.util
@@ -817,7 +814,7 @@ def _print_diarization_remediation(
     from meeting_notes.diarization.setup import resolve_hf_token
 
     token, _ = resolve_hf_token(config.diarization.token_env)
-    checks = {
+    checks: dict[str, object] = {
         "pyannote_installed": pyannote_installed,
         "hf_token_ready": bool(token),
         "local_diarization_model_ready": bool(
@@ -829,7 +826,7 @@ def _print_diarization_remediation(
         console.print(line)
 
 
-def _run_diarize(job_dir: Path, manifest: dict, config: MeetingNotesConfig) -> dict:
+def _run_diarize(job_dir: Path, manifest: Manifest, config: MeetingNotesConfig) -> Manifest:
     """Stage: Run speaker diarization."""
     update_stage_status(manifest, "diarize", "running")
     try:
@@ -923,7 +920,7 @@ def _run_diarize(job_dir: Path, manifest: dict, config: MeetingNotesConfig) -> d
         raise
 
 
-def _run_merge(job_dir: Path, manifest: dict, config: MeetingNotesConfig) -> dict:
+def _run_merge(job_dir: Path, manifest: Manifest, config: MeetingNotesConfig) -> Manifest:
     """Stage: Merge transcript and diarization."""
     update_stage_status(manifest, "merge", "running")
     try:
@@ -1084,7 +1081,7 @@ _LOCAL_SUMMARY_WARNING = (
 
 
 def _generate_summary_result(
-    segments: list[dict],
+    segments: list[SegmentData],
     config: MeetingNotesConfig,
     local_only: bool,
     *,
@@ -1101,7 +1098,7 @@ def _generate_summary_result(
     transcript_text = (
         _format_local_summary_transcript(segments)
         if is_lemonade
-        else _format_summary_transcript(segments)
+        else format_summary_transcript(segments)
     )
     configured_prompt = (
         config.summarization.lemonade.prompt_path
@@ -1156,13 +1153,13 @@ def _generate_summary_result(
     )
 
 
-def _summarize_transcript(
-    segments: list[dict],
+def summarize_transcript(
+    segments: list[SegmentData],
     config: MeetingNotesConfig,
     local_only: bool,
     *,
     extra_context: str = "",
-) -> dict:
+) -> dict[str, Any]:
     """Run the configured summarizer adapter over transcript segments.
 
     Shared by the `summarize` pipeline stage and `clarifications.apply_clarifications`
@@ -1184,8 +1181,8 @@ def _summarize_transcript(
 
 
 def _run_summarize(
-    job_dir: Path, manifest: dict, config: MeetingNotesConfig, local_only: bool = False
-) -> dict:
+    job_dir: Path, manifest: Manifest, config: MeetingNotesConfig, local_only: bool = False
+) -> Manifest:
     """Stage: Run summarization."""
     update_stage_status(manifest, "summarize", "running")
     try:
@@ -1254,9 +1251,9 @@ def _run_summarize(
         raise
 
 
-def _format_summary_transcript(segments: list[dict]) -> str:
+def format_summary_transcript(segments: list[SegmentData]) -> str:
     """Format segments with stable IDs so summaries can cite evidence."""
-    transcript_lines = []
+    transcript_lines: list[str] = []
     for index, segment in enumerate(segments):
         start = segment["start"]
         hours = int(start // 3600)
@@ -1269,7 +1266,7 @@ def _format_summary_transcript(segments: list[dict]) -> str:
     return "\n".join(transcript_lines)
 
 
-def _format_local_summary_transcript(segments: list[dict]) -> str:
+def _format_local_summary_transcript(segments: list[SegmentData]) -> str:
     """Format a compact transcript without evidence IDs for local Markdown output."""
     lines: list[str] = []
     for segment in segments:
@@ -1285,7 +1282,7 @@ def _format_local_summary_transcript(segments: list[dict]) -> str:
     return "\n".join(line for line in lines if line.strip())
 
 
-def _run_render(job_dir: Path, manifest: dict, config: MeetingNotesConfig) -> dict:
+def _run_render(job_dir: Path, manifest: Manifest, config: MeetingNotesConfig) -> Manifest:
     """Stage: Render meeting minutes."""
     update_stage_status(manifest, "render", "running")
     try:
@@ -1338,14 +1335,14 @@ def _run_render(job_dir: Path, manifest: dict, config: MeetingNotesConfig) -> di
 
 def _run_finalize(
     job_dir: Path,
-    manifest: dict,
+    manifest: Manifest,
     config: MeetingNotesConfig,
     source: Path,
     copy_to_input: bool = False,
     *,
     run_id: str | None = None,
     started_at: str | None = None,
-) -> dict:
+) -> Manifest:
     """Stage: Finalize recording and note filenames."""
     update_stage_status(manifest, "finalize", "running")
     run_id = run_id or datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
@@ -1368,6 +1365,7 @@ def _run_finalize(
             update_stage_status(manifest, "finalize", "skipped")
             return manifest
 
+        summary: dict[str, Any]
         if summary_path.exists():
             summary = json.loads(summary_path.read_text(encoding="utf-8"))
             raw_title = str(summary.get("short_title", "meeting"))

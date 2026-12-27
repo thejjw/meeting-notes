@@ -7,7 +7,6 @@ import platform
 import subprocess
 from contextlib import suppress
 from dataclasses import dataclass, field
-from typing import Any
 
 import psutil
 import structlog
@@ -48,8 +47,8 @@ class GPUDetection:
     driver_version: str = ""
     vram_gb: float = 0.0
     free_vram_gb: float = 0.0
-    vulkan_devices: list[dict[str, Any]] = field(default_factory=list)
-    rocm_architectures: list[str] = field(default_factory=list)
+    vulkan_devices: list[dict[str, str]] = field(default_factory=list[dict[str, str]])
+    rocm_architectures: list[str] = field(default_factory=list[str])
     cuda_available: bool = False
     notes: str = ""
 
@@ -101,6 +100,11 @@ def _run_command(cmd: list[str], timeout: float = 10.0) -> tuple[bool, str]:
         return result.returncode == 0, result.stdout.strip()
     except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
         return False, ""
+
+
+def codex_logged_in() -> bool:
+    """Check Codex CLI authentication without opening an interactive login."""
+    return _run_command(["codex", "login", "status"], timeout=5.0)[0]
 
 
 def _detect_cpu() -> CPUDetection:
@@ -165,14 +169,14 @@ def _detect_wsl() -> bool:
         return False
 
 
-def _detect_vulkan() -> list[dict[str, Any]]:
+def _detect_vulkan() -> list[dict[str, str]]:
     """Try to detect Vulkan devices via vulkaninfo."""
     ok, out = _run_command(["vulkaninfo", "--summary"])
     if not ok:
         return []
 
-    devices: list[dict[str, Any]] = []
-    current: dict[str, Any] = {}
+    devices: list[dict[str, str]] = []
+    current: dict[str, str] = {}
     for line in out.splitlines():
         line = line.strip()
         if line.startswith("GPU"):

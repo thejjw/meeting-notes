@@ -10,6 +10,7 @@ import httpx
 import structlog
 
 from meeting_notes.asr.base import ASRBackend, ASRReadiness, ASRResult, ASRSegment
+from meeting_notes.json_types import is_dict, is_list
 
 log = structlog.get_logger()
 
@@ -68,7 +69,7 @@ class LemonadeASRBackend(ASRBackend):
             raise RuntimeError(
                 f"Lemonade request failed at {self.base_url}{path}: {error}"
             ) from error
-        if not isinstance(payload, dict):
+        if not is_dict(payload):
             raise RuntimeError(f"Lemonade returned a non-object response for {path}.")
         return payload
 
@@ -92,7 +93,7 @@ class LemonadeASRBackend(ASRBackend):
             raise RuntimeError(
                 f"Lemonade request failed at {self.base_url}{path}: {error}"
             ) from error
-        if not isinstance(body, dict):
+        if not is_dict(body):
             raise RuntimeError(f"Lemonade returned a non-object response for {path}.")
         if body.get("status") == "error":
             raise RuntimeError(str(body.get("message") or "Lemonade operation failed."))
@@ -121,7 +122,7 @@ class LemonadeASRBackend(ASRBackend):
     def list_models(self, *, show_all: bool = False) -> list[dict[str, Any]]:
         payload = self._get_json(f"/v1/models{'?show_all=true' if show_all else ''}")
         data = payload.get("data", [])
-        return [item for item in data if isinstance(item, dict)] if isinstance(data, list) else []
+        return [item for item in data if is_dict(item)] if is_list(data) else []
 
     def model_info(self, *, show_all: bool = True) -> dict[str, Any] | None:
         return next(
@@ -137,13 +138,13 @@ class LemonadeASRBackend(ASRBackend):
         health = self._get_json("/v1/health")
         self._version = str(health.get("version") or "unknown")
         loaded = health.get("all_models_loaded", [])
-        if not isinstance(loaded, list):
+        if not is_list(loaded):
             loaded = []
         model = next(
             (
                 item
                 for item in loaded
-                if isinstance(item, dict) and item.get("model_name") == self.model_id
+                if is_dict(item) and item.get("model_name") == self.model_id
             ),
             None,
         )
@@ -234,7 +235,7 @@ class LemonadeASRBackend(ASRBackend):
                 )
             actual_device = str(loaded.get("device") or "")
             recipe_options = loaded.get("recipe_options")
-            if not isinstance(recipe_options, dict):
+            if not is_dict(recipe_options):
                 recipe_options = {}
             actual_backend = str(recipe_options.get("whispercpp_backend") or "")
             expected_reported_device = _REPORTED_DEVICE_BY_BACKEND[required_backend]
@@ -305,7 +306,7 @@ class LemonadeASRBackend(ASRBackend):
                         import json
 
                         data = json.loads(line.partition(":")[2].strip())
-                        if isinstance(data, dict):
+                        if is_dict(data):
                             data["event"] = event
                             if progress:
                                 progress(data)
@@ -398,10 +399,10 @@ class LemonadeASRBackend(ASRBackend):
                 payload = response.json()
         except (OSError, httpx.HTTPError, ValueError) as error:
             raise RuntimeError(f"Lemonade transcription failed: {error}") from error
-        if not isinstance(payload, dict):
+        if not is_dict(payload):
             raise RuntimeError("Lemonade returned a non-object transcription response.")
         raw_segments = payload.get("segments")
-        if not isinstance(raw_segments, list):
+        if not is_list(raw_segments):
             raise RuntimeError(
                 "Lemonade did not return timestamped segments; "
                 "response_format=verbose_json is required."
@@ -415,7 +416,7 @@ class LemonadeASRBackend(ASRBackend):
             normalized_language = language_map.get(detected.lower(), detected.lower())
         segments: list[ASRSegment] = []
         for index, raw in enumerate(raw_segments):
-            if not isinstance(raw, dict):
+            if not is_dict(raw):
                 continue
             text = str(raw.get("text") or "").strip()
             if not text:

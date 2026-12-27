@@ -19,6 +19,7 @@ from meeting_notes.audio.chunk import compute_chunks, materialize_audio_chunks
 from meeting_notes.audio.inspect import inspect_media
 from meeting_notes.audio.normalize import normalize_audio
 from meeting_notes.config import MeetingNotesConfig
+from meeting_notes.json_types import is_dict
 
 log = structlog.get_logger()
 
@@ -40,9 +41,9 @@ class BenchmarkRun:
     character_count: int = 0
     peak_ram_mb: float = 0.0
     peak_gpu_mb: float = 0.0
-    warnings: list[str] = field(default_factory=list)
-    backend_metrics: dict[str, Any] = field(default_factory=dict)
-    segments: list[dict[str, Any]] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list[str])
+    backend_metrics: dict[str, Any] = field(default_factory=dict[str, Any])
+    segments: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
     error: str | None = None
 
 
@@ -61,7 +62,7 @@ def load_benchmark_matrix(matrix_path: Path) -> BenchmarkMatrix:
 
 def run_single_benchmark(
     name: str,
-    config_overrides: dict,
+    config_overrides: dict[str, Any],
     audio_path: Path,
     model_path: Path | None = None,
     base_config: MeetingNotesConfig | None = None,
@@ -88,8 +89,8 @@ def run_single_benchmark(
 
             def merge(target: dict[str, Any], source: dict[str, Any]) -> None:
                 for key, value in source.items():
-                    if isinstance(value, dict) and isinstance(target.get(key), dict):
-                        merge(target[key], value)
+                    if is_dict(value) and is_dict(current := target.get(key)):
+                        merge(current, value)
                     else:
                         target[key] = value
 
@@ -137,9 +138,9 @@ def run_single_benchmark(
                     [Path(chunk.path) for chunk in chunks],
                     **configured.transcribe_kwargs,
                 )
-                from meeting_notes.pipeline import _merge_asr_chunks
+                from meeting_notes.pipeline import merge_asr_chunks
 
-                asr_result = _merge_asr_chunks(
+                asr_result = merge_asr_chunks(
                     list(zip(chunks, chunk_outputs, strict=True))
                 )
             else:
@@ -165,7 +166,7 @@ def run_single_benchmark(
                 for segment in asr_result.segments
             ]
             metrics = asr_result.raw_output.get("metrics", {})
-            if isinstance(metrics, dict):
+            if is_dict(metrics):
                 result.backend_metrics = metrics
                 result.model_load_seconds = float(
                     metrics.get("aligner_load_seconds")

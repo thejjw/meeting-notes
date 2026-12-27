@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -29,8 +30,8 @@ from meeting_notes.management import (
 )
 from meeting_notes.resources import (
     SystemDiagnostics,
-    _run_command,
     check_model_fit,
+    codex_logged_in,
     detect_system,
     format_diagnostics_table,
     get_resource_estimate,
@@ -111,7 +112,7 @@ def _check_codex_login(diag: SystemDiagnostics) -> None:
     """Warn before setup without sending a prompt or displaying credential details."""
     if not diag.tools.codex_available:
         console.print("Install the Codex CLI and run `codex login` before summarizing.")
-    elif not _run_command(["codex", "login", "status"], timeout=5.0)[0]:
+    elif not codex_logged_in():
         console.print("Could not confirm Codex login. Run `codex login` before summarizing.")
 
 
@@ -197,7 +198,9 @@ def _prompt_summarization_config(
         console.print(f"  [{index}] {label}")
     disabled_index = len(available) + 1
     console.print(f"  [{disabled_index}] Disabled (default)")
-    choice = typer.prompt("Select summarization backend", default=str(disabled_index), type=int)
+    choice = int(
+        typer.prompt("Select summarization backend", default=str(disabled_index), type=int)
+    )
     if choice == disabled_index:
         return "none", None, None
     if choice < 1 or choice > len(available):
@@ -230,7 +233,7 @@ def _prompt_summarization_config(
         ]
     for index, (_, label) in enumerate(choices, 1):
         console.print(f"  [{index}] {label}")
-    model_choice = typer.prompt("Select summarization model", default="1", type=int)
+    model_choice = int(typer.prompt("Select summarization model", default="1", type=int))
     if model_choice < 1 or model_choice > len(choices):
         console.print("[red]Invalid summarization model.[/red]")
         raise typer.Exit(1)
@@ -253,7 +256,7 @@ def _prompt_summarization_config(
         console.print(f"\n{provider_label} reasoning effort")
         for index, (_, label) in enumerate(effort_choices, 1):
             console.print(f"  [{index}] {label}")
-        effort_choice = typer.prompt("Select reasoning effort", default="1", type=int)
+        effort_choice = int(typer.prompt("Select reasoning effort", default="1", type=int))
         if effort_choice < 1 or effort_choice > len(effort_choices):
             console.print("[red]Invalid reasoning effort.[/red]")
             raise typer.Exit(1)
@@ -293,7 +296,7 @@ def _run_interactive_wizard(config_path: str | None = None) -> None:
         console.print()
 
     default_backend_idx = 1
-    choice = typer.prompt("Select an option", default=str(default_backend_idx), type=int)
+    choice = int(typer.prompt("Select an option", default=str(default_backend_idx), type=int))
     if choice < 1 or choice > len(backend_options):
         console.print("[red]Invalid choice.[/red]")
         raise typer.Exit(1)
@@ -303,12 +306,7 @@ def _run_interactive_wizard(config_path: str | None = None) -> None:
     if selected_backend["runtime_asr_backend"] == "lemonade":
         default_url = "http://127.0.0.1:13305"
         lemonade_url = (
-            typer.prompt(
-                "Lemonade Server URL",
-                default=default_url,
-            )
-            .strip()
-            .rstrip("/")
+            str(typer.prompt("Lemonade Server URL", default=default_url)).strip().rstrip("/")
         )
         from meeting_notes.asr.lemonade import LemonadeASRBackend
 
@@ -352,7 +350,7 @@ def _run_interactive_wizard(config_path: str | None = None) -> None:
         console.print(f"      Fit: [{fit_color}]{fit}[/{fit_color}]")
         console.print()
 
-    choice = typer.prompt("Select a model", default=str(default_model_idx), type=int)
+    choice = int(typer.prompt("Select a model", default=str(default_model_idx), type=int))
     if choice < 1 or choice > len(model_options):
         console.print("[red]Invalid choice.[/red]")
         raise typer.Exit(1)
@@ -428,44 +426,44 @@ def _run_interactive_wizard(config_path: str | None = None) -> None:
                 "flash_attention": False,
             }
         }
-    config = MeetingNotesConfig(
-        setup=SetupConfig(
-            completed=True,
-            profile=selected_backend["profile"],
-            created_by_version=__version__,
-        ),
-        runtime={
-            "device": selected_backend["runtime_device"],
-            "asr_backend": selected_backend["runtime_asr_backend"],
-        },
-        asr=asr_config,
-        diarization={
-            "enabled": enable_diarization,
-            "device": diarization_device,
-        },
-        summarization={
-            "enabled": enable_summarization,
-            "backend": summarization_backend,
-            "codex": {
-                "model": summarization_model if summarization_backend == "codex" else None,
-                "reasoning_effort": reasoning_effort,
+    config = MeetingNotesConfig.model_validate(
+        {
+            "setup": {
+                "completed": True,
+                "profile": selected_backend["profile"],
+                "created_by_version": __version__,
             },
-            "claude": {
-                "model": summarization_model if summarization_backend == "claude" else None,
-                "effort": reasoning_effort if summarization_backend == "claude" else None,
+            "runtime": {
+                "device": selected_backend["runtime_device"],
+                "asr_backend": selected_backend["runtime_asr_backend"],
             },
-            "lemonade": {
-                "base_url": lemonade_url or "http://127.0.0.1:13305",
-                "model_id": (
-                    summarization_model
-                    if summarization_backend == "lemonade"
-                    else "Gemma-4-26B-A4B-it-MTP-GGUF"
-                ),
+            "asr": asr_config,
+            "diarization": {
+                "enabled": enable_diarization,
+                "device": diarization_device,
             },
-        },
-        naming={
-            "recording_mode": naming_mode,
-        },
+            "summarization": {
+                "enabled": enable_summarization,
+                "backend": summarization_backend,
+                "codex": {
+                    "model": summarization_model if summarization_backend == "codex" else None,
+                    "reasoning_effort": reasoning_effort,
+                },
+                "claude": {
+                    "model": summarization_model if summarization_backend == "claude" else None,
+                    "effort": reasoning_effort if summarization_backend == "claude" else None,
+                },
+                "lemonade": {
+                    "base_url": lemonade_url or "http://127.0.0.1:13305",
+                    "model_id": (
+                        summarization_model
+                        if summarization_backend == "lemonade"
+                        else "Gemma-4-26B-A4B-it-MTP-GGUF"
+                    ),
+                },
+            },
+            "naming": {"recording_mode": naming_mode},
+        }
     )
 
     # Preview and confirm
@@ -564,9 +562,9 @@ def _run_interactive_wizard(config_path: str | None = None) -> None:
         console.print("Run: meeting-notes process <audio-file>")
 
 
-def _build_backend_options(diag: SystemDiagnostics) -> list[dict]:
+def _build_backend_options(diag: SystemDiagnostics) -> list[dict[str, str]]:
     """Build the list of backend options for the wizard."""
-    options = []
+    options: list[dict[str, str]] = []
 
     # Safe CPU (always available)
     options.append(
@@ -607,9 +605,7 @@ def _build_backend_options(diag: SystemDiagnostics) -> list[dict]:
             "model": "large-v3-turbo",
             "memory": "managed by Lemonade",
             "recommended_ram": "system dependent",
-            "compatibility": (
-                lemonade_compatibility if vulkan_detected else "Vulkan not detected"
-            ),
+            "compatibility": (lemonade_compatibility if vulkan_detected else "Vulkan not detected"),
             "notes": lemonade_notes,
             "profile": "amd-lemonade-vulkan",
             "runtime_device": "vulkan",
@@ -654,7 +650,7 @@ def _build_backend_options(diag: SystemDiagnostics) -> list[dict]:
     return options
 
 
-def _build_model_options(diag: SystemDiagnostics, device: str = "cpu") -> list[dict]:
+def _build_model_options(diag: SystemDiagnostics, device: str = "cpu") -> list[dict[str, str]]:
     """Build model options filtered by compatibility."""
     models = [
         (
@@ -681,7 +677,7 @@ def _build_model_options(diag: SystemDiagnostics, device: str = "cpu") -> list[d
         ("large-v3", "highest standard Whisper profile", "2.9 GiB", "~3.9 GB", "~5.9 GB"),
     ]
 
-    options = []
+    options: list[dict[str, str]] = []
     for name, accuracy, download, runtime_mem, recommended in models:
         est = get_resource_estimate(name, "whisper_cpp")
         fit = "unknown"
@@ -703,7 +699,7 @@ def _build_model_options(diag: SystemDiagnostics, device: str = "cpu") -> list[d
     return options
 
 
-def _default_model_index(model_options: list[dict]) -> int:
+def _default_model_index(model_options: list[dict[str, str]]) -> int:
     """Choose turbo unless it cannot meet the detected minimum memory."""
     turbo = next(
         (
@@ -755,7 +751,7 @@ def config_edit_cmd(config_path: str | None = None) -> None:
 
     editor = os.environ.get("EDITOR", os.environ.get("VISUAL", "notepad"))
     if os.name == "nt":
-        os.system(f'{editor} "{path}"')
+        subprocess.run(f'{editor} "{path}"', shell=True, check=False)
     else:
         os.execlp(editor, editor, str(path))
 

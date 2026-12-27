@@ -436,7 +436,7 @@ def restore_archive(
                 if not staged.is_file():
                     raise ModelTransferError("Whisper payload filename is invalid.")
                 if (
-                    staged.stat().st_size != int(MODEL_ARTIFACTS[name]["size"])  # type: ignore[arg-type]
+                    staged.stat().st_size != MODEL_ARTIFACTS[name]["size"]
                     or sha256_file(staged) != str(MODEL_ARTIFACTS[name]["sha256"])
                 ):
                     raise ModelTransferError("Whisper payload failed upstream verification.")

@@ -17,12 +17,12 @@ class TranscriptSegment:
     language: str | None = None
     speaker: str | None = None
     confidence: float | None = None
-    metrics: dict[str, float | None] = field(default_factory=dict)
-    source: dict[str, Any] = field(default_factory=dict)
+    metrics: dict[str, float | None] = field(default_factory=dict[str, float | None])
+    source: dict[str, Any] = field(default_factory=dict[str, Any])
     # Merge metadata
     chunk_id: str | None = None
     original_segment_id: str | None = None
-    merge_warnings: list[str] = field(default_factory=list)
+    merge_warnings: list[str] = field(default_factory=list[str])
 
 
 @dataclass
@@ -36,4 +36,4 @@ class TranscriptDocument:
     model: str = ""
     device: str = ""
     source_file: str = ""
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: dict[str, Any] = field(default_factory=dict[str, Any])

@@ -52,10 +52,10 @@ class MediaInfo:
     duration_seconds: float = 0.0
     bit_rate: str = ""
     nb_streams: int = 0
-    streams: list[StreamInfo] = field(default_factory=list)
+    streams: list[StreamInfo] = field(default_factory=list[StreamInfo])
     creation_time: str = ""
-    tags: dict[str, str] = field(default_factory=dict)
-    raw_output: dict[str, Any] = field(default_factory=dict)
+    tags: dict[str, str] = field(default_factory=dict[str, str])
+    raw_output: dict[str, Any] = field(default_factory=dict[str, Any])
 
     @property
     def has_audio(self) -> bool:

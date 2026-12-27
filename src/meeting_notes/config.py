@@ -525,17 +525,18 @@ def load_config(explicit_path: str | None = None) -> MeetingNotesConfig:
         )
 
     try:
-        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
-        if not isinstance(raw, dict):
-            raise ConfigValidationError(f"Config file {path} is not a valid YAML mapping.")
-        runtime_raw = raw.get("runtime")
-        if isinstance(runtime_raw, dict) and runtime_raw.get("asr_backend") == "qwen3_asr":
-            raise ConfigValidationError(
-                "The native 'qwen3_asr' backend was removed. Run "
-                "'meeting-notes asr setup --backend qwen3_asr_lemonade' and select "
-                "'qwen3_asr_lemonade' instead."
-            )
-        config = MeetingNotesConfig(**raw)
+        raw: object = yaml.safe_load(path.read_text(encoding="utf-8"))
+        match raw:
+            case {"runtime": {"asr_backend": "qwen3_asr"}}:
+                raise ConfigValidationError(
+                    "The native 'qwen3_asr' backend was removed. Run "
+                    "'meeting-notes asr setup --backend qwen3_asr_lemonade' and select "
+                    "'qwen3_asr_lemonade' instead."
+                )
+            case dict():
+                config = MeetingNotesConfig.model_validate(raw)
+            case _:
+                raise ConfigValidationError(f"Config file {path} is not a valid YAML mapping.")
     except Exception as e:
         raise ConfigValidationError(f"Failed to load config from {path}: {e}") from e
 

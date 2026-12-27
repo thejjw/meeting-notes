@@ -19,7 +19,7 @@ from meeting_notes.asr.setup import _remove_legacy_native_weights
 from meeting_notes.audio.chunk import AudioChunk
 from meeting_notes.config import MeetingNotesConfig, load_config
 from meeting_notes.errors import ConfigValidationError
-from meeting_notes.pipeline import _merge_asr_chunks
+from meeting_notes.pipeline import merge_asr_chunks
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -123,7 +123,7 @@ def test_aligned_words_are_owned_once_at_chunk_boundaries() -> None:
         )
     )
 
-    merged = _merge_asr_chunks(list(zip(chunks, [first, second], strict=True)))
+    merged = merge_asr_chunks(list(zip(chunks, [first, second], strict=True)))
 
     assert [(segment.start, segment.end, segment.text) for segment in merged.segments] == [
         (8.0, 9.0, "before"),

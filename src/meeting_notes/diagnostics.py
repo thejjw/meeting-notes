@@ -14,6 +14,7 @@ from rich.table import Table
 
 from meeting_notes.config import MeetingNotesConfig, load_config
 from meeting_notes.errors import ConfigNotFoundError, ConfigValidationError
+from meeting_notes.json_types import is_dict
 from meeting_notes.resources import (
     SystemDiagnostics,
     check_model_fit,
@@ -43,7 +44,7 @@ def config_status_cmd(config_path: str | None = None) -> None:
             checks: dict[str, object] = {}
             _add_diarization_checks(checks, config)
             rocm = checks.get("rocm_probe")
-            if isinstance(rocm, dict):
+            if is_dict(rocm):
                 console.print(f"  Diarization ROCm: {rocm.get('state')} ({rocm.get('detail')})")
             for line in diarization_recommendations(config, checks):
                 console.print(line)
@@ -204,8 +205,10 @@ def _latest_transcript_metadata(config: MeetingNotesConfig) -> dict[str, object]
         payload = json.loads(latest.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError, UnicodeDecodeError):
         return None
+    if not is_dict(payload):
+        return None
     metadata = payload.get("metadata")
-    if not isinstance(metadata, dict):
+    if not is_dict(metadata):
         return None
     return {
         "path": str(latest.resolve()),
@@ -242,7 +245,7 @@ def diarization_recommendations(
             ]
         )
     rocm = checks.get("rocm_probe")
-    rocm_state = rocm.get("state") if isinstance(rocm, dict) else None
+    rocm_state = rocm.get("state") if is_dict(rocm) else None
     if config.diarization.device == "cpu" and rocm_state in {"eligible", "ready"}:
         lines.extend(
             [
@@ -403,7 +406,7 @@ def _print_configured_asr(configured: dict[str, object]) -> None:
         console.print("  [red]Manifest backend does not match configured device.[/red]")
     else:
         runtime_manifest = configured["manifest"]
-        assert isinstance(runtime_manifest, dict)
+        assert is_dict(runtime_manifest)
         console.print(
             "  Managed runtime: "
             f"whisper.cpp {runtime_manifest.get('version', 'unknown')} / "
@@ -446,7 +449,7 @@ def run_doctor(
         else:
             _print_configured_asr(configured)
             latest = configured.get("latest_transcript")
-            if isinstance(latest, dict):
+            if is_dict(latest):
                 console.print(
                     "  Latest transcript recorded: "
                     f"{latest.get('backend')} / {latest.get('model')} / "
@@ -457,13 +460,9 @@ def run_doctor(
                 ready = configured["pyannote_installed"] and (
                     configured["hf_token_ready"] or configured["local_diarization_model_ready"]
                 )
-                rocm_check = configured.get("rocm_probe")
+                rocm = configured.get("rocm_probe")
                 if configured.get("diarization_device") == "rocm-hybrid":
-                    ready = bool(
-                        ready
-                        and isinstance(rocm_check, dict)
-                        and rocm_check.get("state") == "ready"
-                    )
+                    ready = bool(ready and is_dict(rocm) and rocm.get("state") == "ready")
                 console.print(
                     f"  Diarization: "
                     f"{'[green]ready[/green]' if ready else '[yellow]not ready[/yellow]'}"
@@ -491,8 +490,7 @@ def run_doctor(
                     console.print(
                         f"    Local model: {local_status} ({configured['diarization_model_path']})"
                     )
-                rocm = configured.get("rocm_probe")
-                if isinstance(rocm, dict):
+                if is_dict(rocm):
                     console.print(f"    ROCm hybrid: {rocm.get('state')} ({rocm.get('detail')})")
                     if rocm.get("runtime_path"):
                         console.print(f"    ROCm runtime: {rocm.get('runtime_path')}")
@@ -542,7 +540,7 @@ def run_doctor(
             console.print("  [dim]No GPU acceleration detected. Using CPU mode.[/dim]")
 
 
-def _diagnostics_to_dict(diag: SystemDiagnostics) -> dict:
+def _diagnostics_to_dict(diag: SystemDiagnostics) -> dict[str, object]:
     """Convert diagnostics to serializable dict."""
     return {
         "os": diag.os_name,
